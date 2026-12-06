@@ -125,6 +125,16 @@ impl Supervisor {
                     });
                     return Err(code);
                 }
+                Err(code) if code == error::SHARE_ROUTING_FAILED => {
+                    // Not a transient core crash: retrying cannot install
+                    // kernel rules the device does not have.
+                    self.update(|state| {
+                        state.phase = "failed".into();
+                        state.error = "share_routing_failed".into();
+                    });
+                    self.runtime.record_event("share_routing_failed");
+                    return Err(code);
+                }
                 Err(_) if attempt < MAX_RETRIES => {
                     self.update(|state| {
                         state.phase = "starting".into();
@@ -152,7 +162,7 @@ impl Supervisor {
         for plugin in &snapshot.plugins {
             plugins.push(self.spawn_plugin(&generation, plugin)?);
         }
-        let result = self.spawn_core(&generation);
+        let result = self.spawn_core(&generation, revision);
         for mut child in plugins {
             let _ = child.kill();
             let _ = child.wait();
@@ -200,7 +210,7 @@ impl Supervisor {
         command.spawn().map_err(|_| error::CORE_START_FAILED)
     }
 
-    fn spawn_core(&self, generation: &std::path::Path) -> Result<(), Code> {
+    fn spawn_core(&self, generation: &std::path::Path, revision: &str) -> Result<(), Code> {
         let binary = self.runtime.module_dir().join("bin/rootbox");
         let assets = generation.join("assets");
         // `geosite:cn`-style aliases only resolve once the .srs is on disk, so
@@ -212,6 +222,17 @@ impl Supervisor {
         .map_err(|_| error::CONFIG_MISSING)?;
         crate::ruleset::prepare(&assets, &mut config)?;
         crate::endpoint::prepare(self.runtime.root(), &mut config)?;
+        // The CLI's latency checks need a loopback controller; overwrite any
+        // imported clash_api so it cannot expose a routable socket.
+        crate::clash::install(&self.runtime, &mut config)?;
+        crate::selection::apply(
+            &crate::selection::load(&self.runtime),
+            revision,
+            &mut config,
+        );
+        let share = crate::share::load(&self.runtime);
+        crate::share::install(&mut config, share.enabled);
+        let _routing = crate::share::RoutingGuard::start(share.enabled)?;
         let effective = generation.join("run/effective.json");
         crate::atomic::write_json(&effective, &config).map_err(|_| error::STATE_WRITE_FAILED)?;
         // The core writes its diagnostics here; without it a bad config only
@@ -329,6 +350,7 @@ impl Supervisor {
     pub fn stop(runtime: &Runtime) -> Result<(), Code> {
         let state = runtime.status();
         if !process::same_process(&state.supervisor) && !process::same_process(&state.core) {
+            crate::share::routing_remove();
             return Ok(());
         }
         crate::atomic::write(&runtime.path(&["runtime", "stop"]), b"stop", 0o600)
@@ -354,6 +376,7 @@ impl Supervisor {
                 final_state.error.clear();
                 let _ = runtime.write_state(&final_state);
                 runtime.record_event("core_stopped");
+                crate::share::routing_remove();
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -380,6 +403,7 @@ pub fn check_generation(runtime: &Runtime, revision: &str) -> Result<(), Code> {
             .map_err(|_| error::CONFIG_MISSING)?;
     crate::ruleset::prepare(&assets, &mut resolved)?;
     crate::endpoint::prepare(runtime.root(), &mut resolved)?;
+    crate::share::install(&mut resolved, crate::share::load(runtime).enabled);
     let checked = generation.join("run/checked.json");
     crate::atomic::write_json(&checked, &resolved).map_err(|_| error::STATE_WRITE_FAILED)?;
     let output = Command::new(runtime.module_dir().join("bin/rootbox"))

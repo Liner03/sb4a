@@ -5,14 +5,19 @@
 //! around it (lifecycle, validation, atomic state, ruleset provisioning).
 
 pub mod atomic;
+pub mod clash;
 pub mod endpoint;
 pub mod error;
 pub mod portable;
 pub mod process;
+pub mod profiles;
 pub mod ruleset;
 pub mod runtime;
+pub mod selection;
+pub mod share;
 pub mod snapshot;
 pub mod state;
+pub mod subscription;
 pub mod supervisor;
 
 pub use error::Code;

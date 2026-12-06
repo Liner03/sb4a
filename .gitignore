@@ -2,3 +2,4 @@
 /.ndk/
 *.swp
 .DS_Store
+/app/target/

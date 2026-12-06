@@ -73,6 +73,17 @@ codes! {
     RULESET_FETCH_FAILED   => "ruleset_fetch_failed",
     RULESET_CORRUPT        => "ruleset_corrupt",
     RULESET_URL_INVALID    => "ruleset_url_invalid",
+    IP_LOOKUP_FAILED       => "ip_lookup_failed",
+    CLASH_UNAVAILABLE      => "clash_unavailable",
+    NODE_SELECT_FAILED     => "node_select_failed",
+    SUBSCRIPTION_NOT_FOUND => "subscription_not_found",
+    SUBSCRIPTION_INVALID   => "subscription_invalid",
+    SUBSCRIPTION_FETCH_FAILED => "subscription_fetch_failed",
+    SUBSCRIPTION_FORMAT_UNSUPPORTED => "subscription_format_unsupported",
+    SUBSCRIPTION_CONVERT_FAILED => "subscription_convert_failed",
+    SUBSCRIPTION_ACTIVE    => "subscription_active",
+    TEMPLATE_INVALID       => "template_invalid",
+    SHARE_ROUTING_FAILED   => "share_routing_failed",
     MODULE_OPERATION_FAILED => "module_operation_failed",
 }
 

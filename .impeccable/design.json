@@ -1,0 +1,741 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T15:55:47+08:00",
+  "title": "Design System: sb4a",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "sb4a Green",
+        "canonical": "#1D7C46",
+        "tonalRamp": [
+          "#1D7C46",
+          "#176338",
+          "#114B2A",
+          "#0C331D",
+          "#1D7C46",
+          "#68A783",
+          "#B3D3C1",
+          "#FFFFFF"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "On Primary",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#FFFFFF",
+          "#CDCDCD",
+          "#9B9B9B",
+          "#696969",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF"
+        ]
+      },
+      "primary-dark": {
+        "role": "primary",
+        "displayName": "sb4a Green Dark",
+        "canonical": "#5BE38D",
+        "tonalRamp": [
+          "#5BE38D",
+          "#49B671",
+          "#378A56",
+          "#255E3A",
+          "#5BE38D",
+          "#91ECB3",
+          "#C8F5D9",
+          "#FFFFFF"
+        ]
+      },
+      "on-primary-dark": {
+        "role": "primary",
+        "displayName": "On Primary Dark",
+        "canonical": "#06210F",
+        "tonalRamp": [
+          "#06210F",
+          "#041A0C",
+          "#031409",
+          "#020D06",
+          "#06210F",
+          "#596B5F",
+          "#ACB5AF",
+          "#FFFFFF"
+        ]
+      },
+      "page": {
+        "role": "neutral",
+        "displayName": "Day Canvas",
+        "canonical": "#F2F5F1",
+        "tonalRamp": [
+          "#F2F5F1",
+          "#C2C5C2",
+          "#939593",
+          "#646564",
+          "#F2F5F1",
+          "#F6F8F5",
+          "#FAFBFA",
+          "#FFFFFF"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Day Card",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#FFFFFF",
+          "#CDCDCD",
+          "#9B9B9B",
+          "#696969",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF"
+        ]
+      },
+      "tone": {
+        "role": "neutral",
+        "displayName": "Day Block",
+        "canonical": "#EDF1EC",
+        "tonalRamp": [
+          "#EDF1EC",
+          "#BEC2BD",
+          "#90938F",
+          "#626461",
+          "#EDF1EC",
+          "#F3F5F2",
+          "#F9FAF8",
+          "#FFFFFF"
+        ]
+      },
+      "tone2": {
+        "role": "neutral",
+        "displayName": "Day Inset",
+        "canonical": "#E2E7E2",
+        "tonalRamp": [
+          "#E2E7E2",
+          "#B5B9B5",
+          "#898C89",
+          "#5D5F5D",
+          "#E2E7E2",
+          "#EBEFEB",
+          "#F5F7F5",
+          "#FFFFFF"
+        ]
+      },
+      "page-dark": {
+        "role": "neutral",
+        "displayName": "Night Canvas",
+        "canonical": "#0E100F",
+        "tonalRamp": [
+          "#0E100F",
+          "#0B0C0C",
+          "#080909",
+          "#050606",
+          "#0E100F",
+          "#5E5F5F",
+          "#AEAFAF",
+          "#FFFFFF"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Night Card",
+        "canonical": "#1B1E1C",
+        "tonalRamp": [
+          "#1B1E1C",
+          "#151816",
+          "#101211",
+          "#0B0C0B",
+          "#1B1E1C",
+          "#676967",
+          "#B3B4B3",
+          "#FFFFFF"
+        ]
+      },
+      "tone-dark": {
+        "role": "neutral",
+        "displayName": "Night Block",
+        "canonical": "#252A26",
+        "tonalRamp": [
+          "#252A26",
+          "#1D211E",
+          "#161917",
+          "#0F110F",
+          "#252A26",
+          "#6D716E",
+          "#B6B8B6",
+          "#FFFFFF"
+        ]
+      },
+      "tone2-dark": {
+        "role": "neutral",
+        "displayName": "Night Inset",
+        "canonical": "#2F3530",
+        "tonalRamp": [
+          "#2F3530",
+          "#252A26",
+          "#1C201D",
+          "#131513",
+          "#2F3530",
+          "#747875",
+          "#B9BBBA",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface": {
+        "role": "neutral",
+        "displayName": "Day Ink",
+        "canonical": "#171B17",
+        "tonalRamp": [
+          "#171B17",
+          "#121512",
+          "#0E100E",
+          "#090B09",
+          "#171B17",
+          "#646764",
+          "#B1B3B1",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface-variant": {
+        "role": "neutral",
+        "displayName": "Day Soft Ink",
+        "canonical": "#59615A",
+        "tonalRamp": [
+          "#59615A",
+          "#474E48",
+          "#363B36",
+          "#242825",
+          "#59615A",
+          "#909591",
+          "#C7CAC8",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface-dark": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "#F2F4F0",
+        "tonalRamp": [
+          "#F2F4F0",
+          "#C2C4C1",
+          "#939492",
+          "#646563",
+          "#F2F4F0",
+          "#F6F7F5",
+          "#FAFBFA",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface-variant-dark": {
+        "role": "neutral",
+        "displayName": "Night Soft Ink",
+        "canonical": "#AEB7AE",
+        "tonalRamp": [
+          "#AEB7AE",
+          "#8C938C",
+          "#6A6F6A",
+          "#484B48",
+          "#AEB7AE",
+          "#C9CFC9",
+          "#E4E7E4",
+          "#FFFFFF"
+        ]
+      },
+      "outline": {
+        "role": "neutral",
+        "displayName": "Day Outline",
+        "canonical": "#767D76",
+        "tonalRamp": [
+          "#767D76",
+          "#5E645E",
+          "#474C47",
+          "#303330",
+          "#767D76",
+          "#A3A8A3",
+          "#D1D3D1",
+          "#FFFFFF"
+        ]
+      },
+      "outline-dark": {
+        "role": "neutral",
+        "displayName": "Night Outline",
+        "canonical": "#4A514A",
+        "tonalRamp": [
+          "#4A514A",
+          "#3B413B",
+          "#2D312D",
+          "#1E211E",
+          "#4A514A",
+          "#868B86",
+          "#C2C5C2",
+          "#FFFFFF"
+        ]
+      },
+      "ok-container-dark": {
+        "role": "state",
+        "displayName": "Night Ok Container",
+        "canonical": "#153B25",
+        "tonalRamp": [
+          "#153B25",
+          "#102F1D",
+          "#0C2316",
+          "#08180F",
+          "#153B25",
+          "#637C6D",
+          "#B1BDB6",
+          "#FFFFFF"
+        ]
+      },
+      "on-ok-container-dark": {
+        "role": "state",
+        "displayName": "Night On Ok",
+        "canonical": "#B9F5CE",
+        "tonalRamp": [
+          "#B9F5CE",
+          "#94C5A5",
+          "#70957D",
+          "#4C6555",
+          "#B9F5CE",
+          "#D0F8DE",
+          "#E7FBEE",
+          "#FFFFFF"
+        ]
+      },
+      "warn": {
+        "role": "state",
+        "displayName": "Day Warning",
+        "canonical": "#7A5900",
+        "tonalRamp": [
+          "#7A5900",
+          "#624700",
+          "#4A3600",
+          "#322400",
+          "#7A5900",
+          "#A69055",
+          "#D2C7AA",
+          "#FFFFFF"
+        ]
+      },
+      "warn-dark": {
+        "role": "state",
+        "displayName": "Night Warning",
+        "canonical": "#FFD37A",
+        "tonalRamp": [
+          "#FFD37A",
+          "#CDA962",
+          "#9B804A",
+          "#695732",
+          "#FFD37A",
+          "#FFE1A6",
+          "#FFF0D2",
+          "#FFFFFF"
+        ]
+      },
+      "warn-container": {
+        "role": "state",
+        "displayName": "Day Warning Container",
+        "canonical": "#FFE2A8",
+        "tonalRamp": [
+          "#FFE2A8",
+          "#CDB587",
+          "#9B8966",
+          "#695D45",
+          "#FFE2A8",
+          "#FFEBC5",
+          "#FFF5E2",
+          "#FFFFFF"
+        ]
+      },
+      "warn-container-dark": {
+        "role": "state",
+        "displayName": "Night Warning Container",
+        "canonical": "#4A3A00",
+        "tonalRamp": [
+          "#4A3A00",
+          "#3B2E00",
+          "#2D2300",
+          "#1E1800",
+          "#4A3A00",
+          "#867B55",
+          "#C2BDAA",
+          "#FFFFFF"
+        ]
+      },
+      "error": {
+        "role": "state",
+        "displayName": "Day Error",
+        "canonical": "#B3261E",
+        "tonalRamp": [
+          "#B3261E",
+          "#901E18",
+          "#6D1712",
+          "#4A0F0C",
+          "#B3261E",
+          "#CC6E69",
+          "#E5B6B4",
+          "#FFFFFF"
+        ]
+      },
+      "error-dark": {
+        "role": "state",
+        "displayName": "Night Error",
+        "canonical": "#FFB4AB",
+        "tonalRamp": [
+          "#FFB4AB",
+          "#CD9089",
+          "#9B6D68",
+          "#694A46",
+          "#FFB4AB",
+          "#FFCDC7",
+          "#FFE6E3",
+          "#FFFFFF"
+        ]
+      },
+      "error-container": {
+        "role": "state",
+        "displayName": "Day Error Container",
+        "canonical": "#F9DEDC",
+        "tonalRamp": [
+          "#F9DEDC",
+          "#C8B2B1",
+          "#978786",
+          "#675C5B",
+          "#F9DEDC",
+          "#FBE9E7",
+          "#FDF4F3",
+          "#FFFFFF"
+        ]
+      },
+      "error-container-dark": {
+        "role": "state",
+        "displayName": "Night Error Container",
+        "canonical": "#690005",
+        "tonalRamp": [
+          "#690005",
+          "#540004",
+          "#400003",
+          "#2B0002",
+          "#690005",
+          "#9B5558",
+          "#CDAAAB",
+          "#FFFFFF"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "app-title": {
+        "fontFamily": "system CJK / DroidSans-Bold",
+        "fontSize": "27px",
+        "fontWeight": 500,
+        "lineHeight": 1.2
+      },
+      "card-title": {
+        "fontFamily": "system CJK / DroidSans-Bold",
+        "fontSize": "15px",
+        "fontWeight": 500,
+        "lineHeight": 1.25
+      },
+      "hero": {
+        "fontFamily": "DroidSans-Bold",
+        "fontSize": "33px",
+        "fontWeight": 700,
+        "lineHeight": 1.15
+      },
+      "figure": {
+        "fontFamily": "DroidSans-Bold",
+        "fontSize": "26px",
+        "fontWeight": 700,
+        "lineHeight": 1.15
+      },
+      "body": {
+        "fontFamily": "system CJK",
+        "fontSize": "13px",
+        "fontWeight": 400,
+        "lineHeight": 1.4
+      },
+      "label": {
+        "fontFamily": "system CJK",
+        "fontSize": "11px",
+        "fontWeight": 400,
+        "lineHeight": 1.2
+      },
+      "mono": {
+        "fontFamily": "Hack (egui bundled), Noto Sans CJK fallback",
+        "fontSize": "11px",
+        "fontWeight": 400,
+        "lineHeight": 1.45
+      }
+    },
+    "shadows": [
+      {
+        "name": "card-dark",
+        "value": "0 5px 20px rgba(0,0,0,.35)",
+        "purpose": "The four cards and the floating dock on the night canvas; layered 12-step approximation of FlClash e1."
+      },
+      {
+        "name": "card-light",
+        "value": "0 5px 20px rgba(0,0,0,.08)",
+        "purpose": "The same cards in light mode; the shadow stays soft and attached."
+      },
+      {
+        "name": "toggle-halo-dark",
+        "value": "offset six-circle green halo, alpha 3",
+        "purpose": "The start/stop button halo: six downward-offset circles, subtle rather than a zero-offset ring."
+      }
+    ],
+    "motion": [
+      {
+        "name": "toggle-morph",
+        "value": "220ms ease-out",
+        "purpose": "Play and pause crossfade inside the circular button."
+      },
+      {
+        "name": "switch-thumb",
+        "value": "150ms cubic-bezier(0.2,0,0,1)",
+        "purpose": "The 52x32 switch thumb travels between states."
+      },
+      {
+        "name": "busy-bar",
+        "value": "indeterminate 2.2s linear",
+        "purpose": "A 3px primary segment under the app bar while a root command runs."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Status Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "204dp card with a status chip, 33px hero profile, sub line, 进程内存 / 数据内存 pair (18px live figures) and the 88dp start/stop toggle over a green twelve-sided cookie. A denied status read shows the 错误 chip and 无法读取状态.",
+      "html": "<section class=\"ds-status\"><div class=\"ds-head\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"#AEB7AE\" stroke-width=\"1.2\"><circle cx=\"12\" cy=\"12\" r=\"6\"/><circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"#AEB7AE\"/></svg><span>状态</span><span class=\"ds-chip ds-chip-ok\">● 运行中</span></div><div class=\"ds-hero\">imported</div><div class=\"ds-sub\">已连接 · 10 秒刷新</div><div class=\"ds-mem\"><div class=\"ds-cell\"><small>进程内存</small><b>54.0 MB</b></div><div class=\"ds-cell\"><small>数据内存</small><b>18.0 MB</b></div></div><button class=\"ds-toggle\"><span class=\"ds-pause\"></span></button></section>",
+      "css": ".ds-status{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;position:relative;width:358px;height:204px;padding:18px;border-radius:30px;background:#1B1E1C;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-status .ds-head{display:flex;align-items:center;gap:8px;font-size:15px}.ds-chip{height:24px;padding:0 10px;border-radius:999px;font-size:11px;display:inline-flex;align-items:center;gap:6px}.ds-chip-ok{background:#153B25;color:#B9F5CE}.ds-hero{margin-top:10px;font:700 33px/1.15 DroidSans-Bold,system-ui;letter-spacing:-.02em}.ds-sub{margin-top:6px;color:#AEB7AE;font-size:13px}.ds-mem{position:absolute;left:18px;bottom:18px;display:flex;gap:34px}.ds-cell{display:flex;flex-direction:column;gap:2px}.ds-cell small{font-size:10px;color:#AEB7AE}.ds-cell b{font:700 18px DroidSans-Bold,system-ui}.ds-toggle{position:absolute;right:18px;top:58px;width:88px;height:88px;border:0;border-radius:50%;background:#5BE38D;color:#06210F;box-shadow:0 10px 24px rgba(91,227,141,.25)}.ds-pause{display:inline-block;width:24px;height:26px;border-left:6px solid #06210F;border-right:6px solid #06210F}"
+    },
+    {
+      "name": "Traffic Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "190dp card with a speed glyph, 网络流量, two 30dp tone tiles with bold figures, totals and line charts.",
+      "html": "<section class=\"ds-traffic\"><header><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"#AEB7AE\" stroke-width=\"1.4\"><path d=\"M3 16l6-5 4 2 7-5\"/></svg><span>网络流量</span></header><div class=\"ds-tiles\"><div class=\"ds-tile\"><small>↑ 上传</small><b>50.6 <i>KB/s</i></b><span>总计 1.2 GB</span><svg class=\"ds-chart\" viewBox=\"0 0 120 40\" preserveAspectRatio=\"none\"><path d=\"M0 36 Q30 30 60 34 T120 32\" fill=\"none\" stroke=\"#7FB79A\" stroke-width=\"2\"/></svg></div><div class=\"ds-tile\"><small>↓ 下载</small><b>2.1 <i>MB/s</i></b><span>总计 8.6 GB</span><svg class=\"ds-chart\" viewBox=\"0 0 120 40\" preserveAspectRatio=\"none\"><path d=\"M0 38 Q30 18 60 26 T120 12\" fill=\"none\" stroke=\"#5BE38D\" stroke-width=\"2\"/></svg></div></div></section>",
+      "css": ".ds-traffic{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;padding:18px;border-radius:30px;background:#1B1E1C;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-traffic header{display:flex;gap:8px;align-items:center;font-size:15px}.ds-tiles{display:flex;gap:10px;margin-top:12px}.ds-tile{position:relative;flex:1;height:118px;padding:14px;border-radius:30px;background:#252A26;overflow:hidden;display:flex;flex-direction:column;gap:2px}.ds-tile small{font-size:11px;color:#AEB7AE}.ds-tile b{font:700 26px/1.15 DroidSans-Bold,system-ui;letter-spacing:-.02em}.ds-tile b i{font:400 10.5px system-ui;color:#AEB7AE;font-style:normal}.ds-tile span{font-size:10.5px;color:#AEB7AE}.ds-chart{position:absolute;left:10px;right:10px;bottom:8px;height:44px;width:calc(100% - 20px)}"
+    },
+    {
+      "name": "Exit IP Row",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Dashboard row: 92dp card; a 14dp globe and 出口 IP at 12px, with a 12px meta line at the right (country code · 代理出口 / 直连出口 / 切换中 / 正在识别… / 识别失败); the IP at 20px bold across the full width, fitted down for IPv6. Refreshed from sb4a ip on open, after lifecycle/config actions, on the app bar refresh and every 60s.",
+      "html": "<section class=\"ds-ip\"><header><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"#AEB7AE\" stroke-width=\"1.3\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><ellipse cx=\"12\" cy=\"12\" rx=\"4\" ry=\"9\"/><path d=\"M3 12h18\"/></svg><span>出口 IP</span><span class=\"ds-ip-meta\">US · 代理出口</span></header><b>192.210.135.172</b></section>",
+      "css": ".ds-ip{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;height:92px;padding:18px;border-radius:30px;background:#1B1E1C;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-ip header{display:flex;align-items:center;gap:7px;font-size:12px;color:#AEB7AE}.ds-ip-meta{margin-left:auto}.ds-ip b{display:block;margin-top:7px;font:700 20px/1.2 DroidSans-Bold,system-ui;letter-spacing:-.01em}"
+    },
+    {
+      "name": "Start/Stop Toggle",
+      "kind": "button",
+      "refersTo": "toggle",
+      "description": "88dp circle; pause when running, play when stopped; green halo and a 220ms crossfade.",
+      "html": "<button class=\"ds-start\" aria-label=\"停止\"><span></span></button>",
+      "css": ".ds-start{width:88px;height:88px;border:0;border-radius:50%;background:#5BE38D;color:#06210F;box-shadow:0 10px 24px rgba(91,227,141,.25);display:grid;place-items:center}.ds-start span{width:8px;height:26px;background:#06210F;box-shadow:16px 0 0 #06210F;transform:translateX(-8px)}"
+    },
+    {
+      "name": "Autostart Row",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Settings row: 92dp card; 48dp power badge, 开机自启, subtitle, 52x32 switch; whole row toggles.",
+      "html": "<section class=\"ds-row\"><div class=\"ds-badge\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"#AEB7AE\" stroke-width=\"1.8\"><path d=\"M12 3v8\"/><path d=\"M6 6a8 8 0 1 0 12 0\"/></svg></div><div><b>开机自启</b><small>仅手动启动</small></div><span class=\"ds-switch\"></span></section>",
+      "css": ".ds-row{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;height:92px;padding:16px;border-radius:30px;background:#1B1E1C;display:flex;align-items:center;gap:12px;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-row .ds-badge{width:48px;height:48px;border-radius:50%;border:1px solid #4A514A;display:grid;place-items:center}.ds-row b{display:block;font-size:16px}.ds-row small{color:#AEB7AE;font-size:12px}.ds-row .ds-switch{margin-left:auto;width:52px;height:32px;border-radius:16px;background:#2F3530;border:2px solid #4A514A;position:relative}.ds-row .ds-switch:after{content:\"\";position:absolute;left:6px;top:4px;width:20px;height:20px;border-radius:50%;background:#AEB7AE}"
+    },
+    {
+      "name": "Profile Row",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Config page row: 92dp card; 48dp tone badge with a list glyph; the profile name, 正在使用 / 点击切换 subtitle; a green-container 当前 pill on the active row or a 切换 label on the others; tapping a non-active row runs sb4a config use and restarts a running core.",
+      "html": "<section class=\"ds-row ds-profile\"><div class=\"ds-badge\">≡</div><div><b>imported</b><small>正在使用</small></div><span class=\"ds-current\">当前</span></section>",
+      "css": ".ds-profile .ds-current{margin-left:auto;height:24px;padding:0 12px;border-radius:999px;background:#153B25;color:#B9F5CE;font-size:11px;display:inline-flex;align-items:center}"
+    },
+    {
+      "name": "Config Actions Menu",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "The 配置 app bar's ⋯ disc opens a 220dp menu card with 22dp corners and a 6dp inner margin; four 48dp rows (导入配置 / 订阅 / 节点延迟 / 导出配置), each with a 20dp line glyph and a 15px semibold label, with a tone2 hover fill at 16dp corners; 导出配置 is inert without a saved profile and an 11px 导出文件含节点密码 note sits below it when export is available. A tap runs the action and closes the menu; a tap outside closes it.",
+      "html": "<section class=\"ds-menu\"><button>↓ 导入配置</button><button>∞ 订阅</button><button>▂▄▆ 节点延迟</button><button>↑ 导出配置</button><small>导出文件含节点密码</small></section>",
+      "css": ".ds-menu{box-sizing:border-box;width:220px;padding:6px;border-radius:22px;background:#1B1E1C;box-shadow:0 8px 24px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:2px}.ds-menu button{height:48px;padding:0 16px;border:0;border-radius:16px;background:transparent;color:#F2F4F0;font:600 15px \"Noto Sans CJK SC\",system-ui;text-align:left}.ds-menu button:hover{background:#2F3530}.ds-menu small{padding:0 12px 4px;color:#AEB7AE;font:11px \"Noto Sans CJK SC\",system-ui}"
+    },
+    {
+      "name": "Node Latency Page",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Sub-page under 配置: one 92dp group card per selector / urltest with its 当前 selection, then one 84dp card per concrete outbound with the tag, a type · server:port line and the delay at the right (green <300ms, amber <1000ms, red >=1000ms or 超时); tests on open and refresh through the core's loopback Clash API. Selector groups open a member page where taps switch the current node; emoji in tags are stripped for display.",
+      "html": "<section class=\"ds-node\"><div><b>HY2-443-OBFS</b><small>hysteria2 · 192.210.135.172:443</small></div><span class=\"ds-ms\">716 ms</span></section>",
+      "css": ".ds-node{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;height:84px;padding:16px;border-radius:30px;background:#1B1E1C;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35);display:flex;align-items:center}.ds-node b{display:block;font-size:15px}.ds-node small{display:block;margin-top:2px;color:#AEB7AE;font-size:11.5px}.ds-ms{margin-left:auto;font:700 15px DroidSans-Bold,system-ui;color:#FFD37A}"
+    },
+    {
+      "name": "Proxy Group Row",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Node page group card: 92dp card; 48dp tone badge with the proxy-group glyph (three-node triangle), the group tag, 当前：<selection> for a selector or 自动选择：<selection> for urltest, chevron; opens the member page.",
+      "html": "<section class=\"ds-row\"><div class=\"ds-badge\">△</div><div><b>节点选择</b><small>当前：HY2-443-OBFS</small></div><span class=\"ds-chev\">›</span></section>",
+      "css": ".ds-row .ds-badge{width:48px;height:48px;border-radius:50%;background:#252A26;display:grid;place-items:center;color:#AEB7AE}.ds-chev{margin-left:auto;color:#AEB7AE;font-size:24px}"
+    },
+    {
+      "name": "Proxy Group Page",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Sub-page titled 代理组: an 84dp header card with the group tag and 手动选择 / 自动选择，只读, then one 84dp card per member; the current one carries a 当前 pill, the others show their delay and a 选择 label; tapping a non-current member of a selector runs sb4a node select and moves the pill. The choice is stored per config revision.",
+      "html": "<section class=\"ds-node ds-member\"><div><b>direct</b><small>代理组</small></div><span class=\"ds-ms\">—</span><small class=\"ds-pick\">选择</small></section>",
+      "css": ".ds-member small.ds-pick{position:absolute;right:16px;top:52px;color:#AEB7AE;font-size:11px}.ds-member{position:relative}"
+    },
+    {
+      "name": "Hotspot Switch",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Settings switch row: 92dp card with a share-nodes badge, 热点共享, a state line and a 52x32 switch; the whole row toggles. The state line reads 热点设备连接后自动分流 when off, 已开启，热点设备自动分流 when on, 已开启，核心未运行 when the preference is on but the core is down, 正在读取… while sb4a share status runs and 状态读取失败 when it fails. Sharing is transparent TPROXY: the CLI adds a tproxy inbound plus firewall / policy-routing rules, so hotspot clients need no proxy settings; TCP / UDP and public DNS follow the config while LAN DNS and private destinations stay direct; the phone's own uplink is excluded, direct connections to the proxy port are dropped, IPv4 is required, IPv6 is best-effort and ICMP is not proxied. Data comes from sb4a share status (enabled / running) when 设置 opens and on the app bar refresh; toggling runs sb4a share on|off and may restart the core.",
+      "html": "<section class=\"ds-row\"><div class=\"ds-badge\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"#AEB7AE\" stroke-width=\"1.4\" stroke-linecap=\"round\"><path d=\"M12 5v14M12 5L5 19M12 5l7 14\"/><circle cx=\"12\" cy=\"5\" r=\"2\" fill=\"#AEB7AE\"/><circle cx=\"5\" cy=\"19\" r=\"2\" fill=\"#AEB7AE\"/><circle cx=\"19\" cy=\"19\" r=\"2\" fill=\"#AEB7AE\"/></svg></div><div><b>热点共享</b><small>已开启，热点设备自动分流</small></div><span class=\"ds-switch\"></span></section>",
+      "css": ".ds-row .ds-badge{width:48px;height:48px;border-radius:50%;background:#252A26;display:grid;place-items:center}.ds-row .ds-switch{margin-left:auto;width:52px;height:32px;border-radius:16px;background:#5BE38D;position:relative}.ds-row .ds-switch:after{content:\"\";position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:50%;background:#06210F}"
+    },
+    {
+      "name": "Subscription List",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "订阅 sub-page under 配置: one 92dp source card with the cleaned name, `N 个节点 · X 前更新` (or 尚未更新 / 上次更新失败), a 当前 pill on the running source and a chevron; the app bar plus opens add, and a 更新全部订阅 button appears above the cards when there are several.",
+      "html": "<section class=\"ds-row\"><div class=\"ds-badge\">∞</div><div><b>Demo</b><small>2 个节点 · 刚刚更新</small></div><span class=\"ds-current\">当前</span><span class=\"ds-chev\">›</span></section>",
+      "css": ".ds-row .ds-badge{width:48px;height:48px;border-radius:50%;background:#252A26;display:grid;place-items:center;color:#AEB7AE}.ds-current{margin-left:auto;margin-right:8px;height:24px;padding:0 12px;border-radius:999px;background:#153B25;color:#B9F5CE;font-size:11px;display:inline-flex;align-items:center}.ds-chev{color:#AEB7AE;font-size:24px}"
+    },
+    {
+      "name": "Subscription Detail",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "订阅详情 page: a 104dp header with the cleaned name, `template 模板 · scheme://host` (token hidden) and a 当前 pill; a 148dp metadata card with 节点 / 更新 / 流量 / 到期; 48dp buttons 更新订阅, 切换到此配置 and a two-tap 删除订阅.",
+      "html": "<section class=\"ds-node\"><div><b>Demo</b><small>default 模板 · https://example.com</small></div><span class=\"ds-current\">当前</span></section>",
+      "css": ".ds-node .ds-current{margin-left:auto;height:24px;padding:0 12px;border-radius:999px;background:#153B25;color:#B9F5CE;font-size:11px;display:inline-flex;align-items:center}"
+    },
+    {
+      "name": "Add Subscription",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "添加订阅 page: a 300dp card with 订阅名称 and 订阅链接 labels, two 48dp tone TextEdit fields, a token note, and a 36/64% 粘贴链接 / 保存并更新 pair; save sends name and URL to sb4a sub add as stdin JSON.",
+      "html": "<section class=\"ds-node\" style=\"height:120px;display:block\"><small>订阅名称</small><div class=\"ds-field\">Demo</div><small style=\"margin-top:10px\">订阅链接</small><div class=\"ds-field\">https://example.com/sub?token=…</div></section>",
+      "css": ".ds-field{margin-top:4px;height:40px;padding:12px;border-radius:30px;background:#252A26;color:#F2F4F0;font-size:13px}"
+    },
+    {
+      "name": "Ruleset Entry and Page",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Settings row: 92dp card with a 48dp download-tray badge, 规则集, 查看并更新配置引用的规则集 and a chevron; opens a page with a full-width 更新全部规则集 button and one card per referenced ruleset: 48dp badge, tag, `source · size`, and 已缓存 / 远程 / 未缓存. Data comes from sb4a ruleset status; the refresh disc re-reads it.",
+      "html": "<section class=\"ds-row\"><div class=\"ds-badge\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"#AEB7AE\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v11\"/><path d=\"M8 10l4 4 4-4\"/><path d=\"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2\"/></svg></div><div><b>规则集</b><small>查看并更新配置引用的规则集</small></div><span class=\"ds-chev\">›</span></section>",
+      "css": ".ds-row .ds-badge{width:48px;height:48px;border-radius:50%;background:#252A26;display:grid;place-items:center}.ds-chev{margin-left:auto;color:#AEB7AE;font-size:24px}"
+    },
+    {
+      "name": "Restart Row",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Dashboard row: 92dp whole-row target; circular-arrow badge, 重启服务, subtitle and a chevron.",
+      "html": "<section class=\"ds-row\"><div class=\"ds-badge\">↻</div><div><b>重启服务</b><small>重新启动 sing-box 核心</small></div><span class=\"ds-chev\">›</span></section>",
+      "css": ".ds-row .ds-badge{color:#5BE38D;font-size:22px}.ds-chev{margin-left:auto;color:#AEB7AE;font-size:24px}"
+    },
+    {
+      "name": "Navigation Dock",
+      "kind": "navigation",
+      "refersTo": "dock",
+      "description": "64dp floating card 10dp in from the sides, soft shadow; 概览, 配置 and 设置 cells; selected green. Import opens under 配置 and the logs under 设置.",
+      "html": "<nav class=\"ds-dock\"><button class=\"on\">▦ 概览</button><button>≡ 配置</button><button>⚙ 设置</button></nav>",
+      "css": ".ds-dock{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;height:64px;padding:0 10px;border-radius:30px;background:#1B1E1C;display:flex;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-dock button{flex:1;border:0;background:transparent;color:#AEB7AE;font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}.ds-dock button.on{color:#5BE38D}"
+    },
+    {
+      "name": "Status Chip",
+      "kind": "badge",
+      "refersTo": "chip",
+      "description": "24dp pill with a 5dp dot and 11px label; running/starting/stopped/error tones.",
+      "html": "<span class=\"ds-chip ds-chip-ok\">● 运行中</span>",
+      "css": ".ds-chip{height:24px;padding:0 10px;border-radius:999px;font-size:11px;display:inline-flex;align-items:center;gap:6px}.ds-chip-ok{background:#153B25;color:#B9F5CE}"
+    },
+    {
+      "name": "Log Card",
+      "kind": "card",
+      "refersTo": "log",
+      "description": "Full-height card on the logs sub-page (opened from 设置); 最近 300 行 header at 14px semibold; 11px Hack mono list; ERROR/WARN colour; no scroll fade; a back button in the app bar; failed empty fetch says 日志读取失败.",
+      "html": "<section class=\"ds-log\"><header>▭ 最近 300 行</header><pre>ERROR[1650] connection upload closed\nINFO core started, profile imported\nWARN[0001] watcher removed</pre></section>",
+      "css": ".ds-log{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;height:600px;padding:18px;border-radius:30px;background:#1B1E1C;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-log header{font-size:14px}.ds-log pre{margin-top:8px;font:11px/1.45 ui-monospace,monospace;color:#AEB7AE;white-space:pre-wrap}.ds-log pre:first-line{color:#FFB4AB}"
+    },
+    {
+      "name": "Import Page",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Sub-page under 配置: 340dp card (392dp with error); document-down header; 108dp tone clipboard block with a 28px size figure and a green 已读取 state; 13px explanation; bottom 重新读取 / 导入配置 pair. Below it, a 从文件导入 heading and one 92dp card per .json in Download/sb4a (import badge, middle-clipped filename, `size · 点击导入`, chevron); tapping sends the name to sb4a config import --file. Reads the clipboard and the file list on open; never previews the config; back disc in the app bar, no refresh.",
+      "html": "<section class=\"ds-import-page\"><header>↓ 从剪贴板导入</header><div class=\"ds-clip\"><small>剪贴板配置</small><b>3.8 KB</b><span>已读取，可以导入</span></div><p>导入会新增一份配置并切换过去，原有配置会保留；核心运行中会自动重启。配置只在本机读取，不会上传。</p><div class=\"ds-actions\"><button class=\"ds-secondary\">重新读取</button><button class=\"ds-primary\">导入配置</button></div></section>",
+      "css": ".ds-import-page{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;padding:18px;border-radius:30px;background:#1B1E1C;color:#F2F4F0;box-shadow:0 5px 20px rgba(0,0,0,.35)}.ds-import-page header{font-size:15px}.ds-import-page .ds-clip{margin-top:14px;padding:16px;border-radius:30px;background:#252A26;display:flex;flex-direction:column;gap:6px}.ds-clip small{font-size:10px;color:#AEB7AE}.ds-clip b{font:700 28px DroidSans-Bold,system-ui}.ds-clip span{font-size:12px;color:#5BE38D}.ds-import-page p{margin:14px 0 16px;font-size:13px;line-height:1.5;color:#AEB7AE}.ds-actions{display:flex;gap:10px}.ds-actions button{height:48px;border:0;border-radius:30px;font:600 15px \"Noto Sans CJK SC\",system-ui}.ds-actions .ds-secondary{width:36%;background:#2F3530;color:#F2F4F0}.ds-actions .ds-primary{flex:1;background:#5BE38D;color:#06210F}"
+    },
+    {
+      "name": "Error Banner",
+      "kind": "banner",
+      "refersTo": "card",
+      "description": "Error-container card at 30dp, 13px on-error text; in place above the cards.",
+      "html": "<div class=\"ds-error\">需要 root 权限：请在 APatch 中允许本应用</div>",
+      "css": ".ds-error{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;padding:14px;border-radius:30px;background:#690005;color:#FFDAD6;font-size:13px}"
+    },
+    {
+      "name": "Success Banner",
+      "kind": "banner",
+      "refersTo": "card",
+      "description": "Ok-container card at 30dp, 13px on-ok text; 配置已导入 after a successful import, 已导出 · <file> after an export, 已切换配置 after a profile switch, 热点共享已开启 / 已关闭 after a share toggle, or 规则集已更新 / 规则集已更新，重启核心后生效 after a ruleset update.",
+      "html": "<div class=\"ds-success\">配置已导入</div>",
+      "css": ".ds-success{font-family:\"Noto Sans CJK SC\",system-ui,sans-serif;box-sizing:border-box;width:358px;padding:14px;border-radius:30px;background:#153B25;color:#B9F5CE;font-size:13px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Green Dashboard",
+    "overview": "sb4a's app is a small FlClash dashboard with the owner's green: a near-black canvas, large soft-shadowed cards, one vivid accent, and a floating three-tab dock (概览 / 配置 / 设置); config switching, import and export live on 配置, and the logs stay a second-level page under 设置. It borrows FlClash's Android dashboard grammar directly — the status chip on a card, the hero figure, the 88dp circular start/stop with its cookie-shaped decoration, paired upload/download tiles with line charts, the 48dp shape badges, the 30dp radius on every rectangular surface, the soft e1 shadows and the 30dp floating dock. The first attempt was a quiet, flat Material 3 utility in the Android Settings / Tailscale idiom; the owner rejected it as ugly and inconsistent with FlClash, and that flat stack is now the anti-reference. The product truth is unchanged: the CLI is the source, the app is a thin shell, PIDs and the config revision stay out, and config import/export, the ruleset page and the logs live below their tabs, while hotspot sharing is a switch in 设置.",
+    "keyCharacteristics": [
+      "Dark-first dashboard canvas with a fully resolved light mode; the system theme is followed live.",
+      "Dashboard: status, network traffic, exit IP, restart. 配置: saved profiles, with an app bar actions menu for node latency, subscription management, the clipboard import and export. Settings: autostart, 热点共享 switch, 规则集 page, 日志 entry, about. Import opens under 配置; the logs and ruleset page under 设置; the node page opens groups and selector switching; the subscription list opens add and detail pages.",
+      "One vivid green (#5BE38D dark / #1D7C46 light) for live state, the start/stop button, the selected dock tab and the switch.",
+      "30dp radius on cards, tone tiles, buttons, banners and the dock; layered soft shadows; no card outlines.",
+      "FlClash anatomy: 24dp chip, 33px hero, 88dp toggle + cookie, 158x118 speed tiles, 92dp switch/chevron rows.",
+      "System CJK for prose, DroidSans-Bold for ASCII figures, a 0.35dp double-draw for Chinese headings."
+    ],
+    "rules": [
+      {
+        "name": "The One Green Rule",
+        "body": "Green is state and action: the live chip, the start/stop button and its halo, the selected dock tab, the switch and the restart glyph. Never a heading colour or a second accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The FlClash Rule",
+        "body": "The visual grammar is FlClash's: card-first, big radii, soft shadows, tonal blocks, a chip on the card header and a hero figure. Do not reintroduce the flat 16dp Material 3 stack, the lower-third action row or the single-screen log card.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Honest Chart Rule",
+        "body": "The two tiles show only CLI-derived rates and totals, with a 1.2dp baseline always drawn. Before the second sample or when the CLI returns no stats, the rate and total read — rather than a measured zero. Never interpolate, invent peaks or add a synthetic curve.",
+        "section": "components"
+      },
+      {
+        "name": "The Live Configuration Rule",
+        "body": "uiMode and fontScale are declared in the activity's configChanges; the app reads the night mode from the status command. fontScale is absorbed only so the activity is not recreated under the native window; the app does not apply a global zoom. The UI keeps its designed type scale.",
+        "section": "layout"
+      }
+    ],
+    "dos": [
+      "Do lead with the status chip, the hero profile and the circular start/stop; the first screen answers \"is it running?\" and offers the toggle in one thumb.",
+      "Do keep the FlClash card rhythm: 30dp cards, 14dp gaps, soft e1 shadows, tonal tiles, one vivid green.",
+      "Do use the three-tab dock (概览 / 配置 / 设置), keep import a second-level page under 配置 (clipboard and Download/sb4a files) reached from the actions menu, keep export in that menu, keep hotspot sharing a switch in 设置 and the logs a page under 设置; the dashboard stays four cards.",
+      "Do derive every number from the CLI; the chart always draws its baseline, but never invents a line.",
+      "Do follow the system light/dark theme live and keep the status-bar and navigation-bar insets respected; the type scale is designed, not a global zoom.",
+      "Do use the bold Latin face for ASCII figures and the 0.35dp semibold draw for Chinese headings.",
+      "Do keep the autostart, profile, node, group-member, subscription, ruleset-entry and restart rows as whole-card targets with at least 48dp controls.",
+      "Do store a selector switch per config revision and re-apply it as the selector default on the next start; a missing member is ignored.",
+      "Do show only the subscription host after saving; the path and query are credentials and do not belong in a screenshot."
+    ],
+    "donts": [
+      "Don't go back to the flat 16dp Material 3 stack, hairline cards, the lower-third action row or the all-in-one log card.",
+      "Don't add Proxies / Requests / Tools tabs, config editing, subscription filters or a template editor; 配置 is a saved-profile list with clipboard or file import, export, switching, node selection and a subscription source list, while the module owns parsing, conversion, templates, export writing and the restart; 热点共享 is transparent TPROXY sharing for hotspot clients, not a manual proxy.",
+      "Don't use red for stop; stop is the green circular toggle. Red is for errors only.",
+      "Don't show PIDs, process IDs or the config revision; those stay in the CLI.",
+      "Don't use emoji, icon fonts or unicode symbols as icons; every mark is a drawn vector.",
+      "Don't fake bold by smearing the CJK; use size, colour and the 0.35dp heading draw only.",
+      "Don't add glass, gradients, a second accent or a zero-offset neon halo.",
+      "Don't let the activity be recreated under the native window when uiMode or fontScale changes; the font scale is absorbed without resizing the UI."
+    ]
+  }
+}

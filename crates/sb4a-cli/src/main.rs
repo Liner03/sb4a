@@ -14,6 +14,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const DATA_ROOT: &str = "/data/adb/sb4a";
+/// Exported snapshots are user-visible backups; both import and export stay in
+/// this one folder so the app never browses the rest of Downloads.
+const EXPORT_DIR: &str = "/sdcard/Download/sb4a";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,9 +30,23 @@ fn main() {
         run(&runtime, &args).err()
     };
 
-    // `config convert` prints a config on stdout; a status envelope after it
-    // would corrupt the pipe, so it reports through stderr and the exit code.
-    if args.as_slice() == ["config", "convert"] {
+    // Commands whose stdout is the payload, not a status envelope: a trailing
+    // envelope would corrupt the pipe, so they report errors through stderr and
+    // the exit code.
+    let raw = match args.as_slice() {
+        [command] if command == "ip" || command == "nodes" => true,
+        [group, action] if group == "config" && (action == "convert" || action == "list") => true,
+        [group, action, ..] if group == "config" && (action == "export" || action == "exports") => {
+            true
+        }
+        [command, ..] if command == "delay" => true,
+        [command, ..] if command == "sub" || command == "template" => true,
+        [group, action] if group == "ruleset" && action == "status" => true,
+        [command, action] if command == "share" && action == "status" => true,
+        [group, action, ..] if group == "node" && action == "select" => true,
+        _ => false,
+    };
+    if raw {
         if let Some(code) = &error {
             eprintln!("error: {}", sanitize(code));
             std::process::exit(1);
@@ -79,6 +96,14 @@ fn runtime_from_exe() -> Runtime {
 fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
     match args {
         [command] if command == "status" || command == "module" || command == "logs" => Ok(()),
+        [command] if command == "ip" => ip_lookup(),
+        [command] if command == "nodes" => list_nodes(runtime),
+        [group, action] if group == "node" && action == "select" => select_node_stdin(runtime),
+        [group, action, target, tag] if group == "node" && action == "select" => {
+            select_node(runtime, target, tag)
+        }
+        [group, tag] if group == "delay" => test_delays(runtime, Some(tag.as_str())),
+        [command] if command == "delay" => test_delays(runtime, None),
         [command] if command == "start" => start(runtime),
         [command] if command == "stop" => Supervisor::stop(runtime),
         [command] if command == "restart" || command == "reload" => {
@@ -89,7 +114,31 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
             start_locked(runtime, guard)
         }
         [group, action] if group == "config" && action == "rollback" => rollback(runtime),
-        [command, action] if command == "config" && action == "import" => import_config(runtime),
+        [group, action] if group == "config" && action == "list" => list_profiles(runtime),
+        [group, action] if group == "config" && action == "export" => {
+            export_config(runtime, None, false)
+        }
+        [group, action, flag] if group == "config" && action == "export" && flag == "--save" => {
+            export_config(runtime, None, true)
+        }
+        [group, action, revision] if group == "config" && action == "export" => {
+            export_config(runtime, Some(revision), false)
+        }
+        [group, action] if group == "config" && action == "exports" => list_exports(),
+        [group, action, flag] if group == "config" && action == "import" && flag == "--file" => {
+            import_config_file(runtime)
+        }
+        [group, action, revision] if group == "config" && action == "use" => {
+            use_profile(runtime, revision)
+        }
+        [command, action] if command == "config" && action == "import" => {
+            import_config(runtime, None)
+        }
+        [command, action, flag, name]
+            if command == "config" && action == "import" && flag == "--name" =>
+        {
+            import_config(runtime, Some(name))
+        }
         // `config convert` prints a portable config to stdout without touching
         // the active generation, so it can be inspected before applying.
         [command, action] if command == "config" && action == "convert" => convert_config(),
@@ -104,7 +153,8 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
                 let revision = runtime.stage(&snapshot)?;
                 sb4a_core::supervisor::check_generation(runtime, &revision)
             } else {
-                apply(runtime, snapshot)
+                apply(runtime, snapshot)?;
+                Ok(())
             }
         }
         [group, action] if group == "autostart" && (action == "on" || action == "off") => {
@@ -114,6 +164,18 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
                 &serde_json::json!({ "autoStart": action == "on" }),
             )
             .map_err(|_| error::STATE_WRITE_FAILED)
+        }
+        [group, action] if group == "ruleset" && action == "status" => {
+            let rulesets = sb4a_core::ruleset::status(runtime);
+            println!(
+                "{}",
+                serde_json::json!({ "schemaVersion": 1, "rulesets": rulesets })
+            );
+            Ok(())
+        }
+        [command, action] if command == "share" && action == "status" => share_status(runtime),
+        [command, action] if command == "share" && (action == "on" || action == "off") => {
+            set_share(runtime, action == "on")
         }
         [group, action] if group == "ruleset" && action == "update" => {
             sb4a_core::ruleset::update_all(runtime)
@@ -139,12 +201,422 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
             println!("{}", path.display());
             Ok(())
         }
+        [group, action] if group == "sub" && action == "list" => list_subscriptions(runtime),
+        [group, action, name] if group == "sub" && action == "update" => {
+            update_subscription(runtime, name)
+        }
+        [group, action] if group == "sub" && action == "update" => {
+            update_all_subscriptions(runtime)
+        }
+        [group, action] if group == "sub" && action == "add" => add_subscription_stdin(runtime),
+        [group, action, name, url] if group == "sub" && action == "add" => {
+            add_subscription(runtime, name, url, "")
+        }
+        [group, action, name, url, template] if group == "sub" && action == "add" => {
+            add_subscription(runtime, name, url, template)
+        }
+        [group, action, name] if group == "sub" && action == "remove" => {
+            remove_subscription(runtime, name)
+        }
+        [group, action] if group == "template" && action == "list" => list_templates(runtime),
+        [group, action, name] if group == "template" && action == "show" => {
+            show_template(runtime, name)
+        }
+        [group, action, name] if group == "template" && action == "import" => {
+            import_template(runtime, name)
+        }
+        [group, action, name] if group == "template" && action == "remove" => {
+            remove_template(runtime, name)
+        }
         [internal, action] if internal == "__internal" && action == "supervise" => {
             supervise(runtime)
         }
         [internal, action] if internal == "__internal" && action == "boot" => boot(runtime),
         _ => Err(error::ARGUMENTS_INVALID),
     }
+}
+
+/// Print the current exit IP and its country as Cloudflare sees them. The
+/// request follows the device's route, so with the TUN up it reports the proxy
+/// exit; with the core stopped it reports the carrier's IP.
+fn ip_lookup() -> Result<(), Code> {
+    let curl = std::process::Command::new("curl")
+        .args([
+            "-fsS",
+            "--max-time",
+            "8",
+            "--max-filesize",
+            "65536",
+            "https://www.cloudflare.com/cdn-cgi/trace",
+        ])
+        .output()
+        .map_err(|_| error::IP_LOOKUP_FAILED)?;
+    if !curl.status.success() {
+        return Err(error::IP_LOOKUP_FAILED);
+    }
+    let text = String::from_utf8_lossy(&curl.stdout);
+    let (ip, country) = parse_trace(&text).ok_or(error::IP_LOOKUP_FAILED)?;
+    println!("{}", serde_json::json!({ "ip": ip, "country": country }));
+    Ok(())
+}
+
+fn parse_trace(text: &str) -> Option<(String, String)> {
+    let mut ip = None;
+    let mut country = String::new();
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("ip=") {
+            let value = value.trim();
+            value.parse::<std::net::IpAddr>().ok()?;
+            ip = Some(value.to_owned());
+        } else if let Some(value) = line.strip_prefix("loc=") {
+            country = value.trim().to_owned();
+        }
+    }
+    Some((ip?, country))
+}
+
+const DELAY_PROBE_URL: &str = "https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204";
+
+struct NodeInfo {
+    tag: String,
+    kind: String,
+    server: String,
+    port: u64,
+}
+
+struct GroupInfo {
+    tag: String,
+    kind: String,
+    now: String,
+    all: Vec<String>,
+    selectable: bool,
+}
+
+/// Concrete proxy outbounds (an address to test), in config order. Direct,
+/// block, dns, selectors and urltest groups are not nodes.
+fn nodes_from_config(config: &serde_json::Value) -> Vec<NodeInfo> {
+    let Some(outbounds) = config.get("outbounds").and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    let mut nodes = Vec::new();
+    for outbound in outbounds {
+        let (Some(tag), Some(kind), Some(server), Some(port)) = (
+            outbound.get("tag").and_then(|value| value.as_str()),
+            outbound.get("type").and_then(|value| value.as_str()),
+            outbound.get("server").and_then(|value| value.as_str()),
+            outbound.get("server_port").and_then(|value| value.as_u64()),
+        ) else {
+            continue;
+        };
+        if matches!(kind, "direct" | "block" | "dns" | "selector" | "urltest")
+            || tag.is_empty()
+            || server.is_empty()
+        {
+            continue;
+        }
+        nodes.push(NodeInfo {
+            tag: tag.to_owned(),
+            kind: kind.to_owned(),
+            server: server.to_owned(),
+            port,
+        });
+    }
+    nodes
+}
+
+fn node_list(runtime: &Runtime) -> Result<Vec<NodeInfo>, Code> {
+    let (_, snapshot) = runtime.current()?;
+    let snapshot = snapshot.ok_or(error::CONFIG_MISSING)?;
+    Ok(nodes_from_config(&snapshot.config))
+}
+
+/// Selector and urltest groups from the config, in config order. The current
+/// member is the config default until the running core's Clash API answers.
+fn groups_from_config(config: &serde_json::Value) -> Vec<GroupInfo> {
+    let Some(outbounds) = config.get("outbounds").and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    let mut groups = Vec::new();
+    for outbound in outbounds {
+        let kind = outbound.get("type").and_then(|value| value.as_str());
+        if !matches!(kind, Some("selector" | "urltest")) {
+            continue;
+        }
+        let Some(tag) = outbound.get("tag").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let all: Vec<String> = outbound
+            .get("outbounds")
+            .and_then(|value| value.as_array())
+            .map(|members| {
+                members
+                    .iter()
+                    .filter_map(|member| member.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let now = outbound
+            .get("default")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+            .or_else(|| all.first().cloned())
+            .unwrap_or_default();
+        groups.push(GroupInfo {
+            tag: tag.to_owned(),
+            kind: kind.unwrap_or_default().to_owned(),
+            now,
+            all,
+            selectable: kind == Some("selector"),
+        });
+    }
+    groups
+}
+
+struct RuntimeGroup {
+    now: String,
+    all: Vec<String>,
+    selectable: bool,
+}
+
+/// The live groups, keyed by tag, from the loopback Clash API. `None` when the
+/// core is stopped or the API is not ready; config defaults are used then.
+fn runtime_groups(
+    credentials: &sb4a_core::clash::Credentials,
+) -> Option<std::collections::HashMap<String, RuntimeGroup>> {
+    let auth = format!("Authorization: Bearer {}", credentials.secret);
+    let url = format!("http://127.0.0.1:{}/proxies", credentials.port);
+    let output = std::process::Command::new("curl")
+        .args(["-fsS", "--max-time", "3", "-H", &auth, &url])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let proxies = value.get("proxies")?.as_object()?;
+    let mut groups = std::collections::HashMap::new();
+    for (tag, proxy) in proxies {
+        let api_kind = proxy.get("type").and_then(|value| value.as_str());
+        if !matches!(api_kind, Some("Selector" | "URLTest")) || tag == "GLOBAL" {
+            continue;
+        }
+        let all: Vec<String> = proxy
+            .get("all")
+            .and_then(|value| value.as_array())
+            .map(|members| {
+                members
+                    .iter()
+                    .filter_map(|member| member.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        groups.insert(
+            tag.clone(),
+            RuntimeGroup {
+                now: proxy
+                    .get("now")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                all,
+                selectable: api_kind == Some("Selector"),
+            },
+        );
+    }
+    Some(groups)
+}
+
+fn list_nodes(runtime: &Runtime) -> Result<(), Code> {
+    let (_, snapshot) = runtime.current()?;
+    let snapshot = snapshot.ok_or(error::CONFIG_MISSING)?;
+    let nodes: Vec<_> = nodes_from_config(&snapshot.config)
+        .into_iter()
+        .map(|node| {
+            serde_json::json!({
+                "tag": node.tag,
+                "type": node.kind,
+                "server": node.server,
+                "port": node.port,
+            })
+        })
+        .collect();
+    let live = sb4a_core::clash::credentials(runtime)
+        .ok()
+        .and_then(|credentials| runtime_groups(&credentials));
+    let groups: Vec<_> = groups_from_config(&snapshot.config)
+        .into_iter()
+        .map(|mut group| {
+            if let Some(live) = live.as_ref().and_then(|groups| groups.get(&group.tag)) {
+                group.now = live.now.clone();
+                group.all = live.all.clone();
+                group.selectable = live.selectable;
+            }
+            serde_json::json!({
+                "tag": group.tag,
+                "type": group.kind,
+                "now": group.now,
+                "all": group.all,
+                "selectable": group.selectable,
+            })
+        })
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({ "nodes": nodes, "groups": groups })
+    );
+    Ok(())
+}
+
+/// Select a node in a selector through the Clash API and remember it for the
+/// current revision, so the next start re-applies it as the selector default.
+fn select_node(runtime: &Runtime, group: &str, tag: &str) -> Result<(), Code> {
+    if group.is_empty() || tag.is_empty() {
+        return Err(error::ARGUMENTS_INVALID);
+    }
+    let credentials = sb4a_core::clash::credentials(runtime)?;
+    let auth = format!("Authorization: Bearer {}", credentials.secret);
+    let url = format!(
+        "http://127.0.0.1:{}/proxies/{}",
+        credentials.port,
+        percent_encode(group)
+    );
+    let body = serde_json::json!({ "name": tag }).to_string();
+    let output = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "8",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "-X",
+            "PUT",
+            "-H",
+            &auth,
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            &body,
+            &url,
+        ])
+        .output()
+        .map_err(|_| error::CLASH_UNAVAILABLE)?;
+    if !output.status.success() {
+        return Err(error::CLASH_UNAVAILABLE);
+    }
+    let status = String::from_utf8_lossy(&output.stdout);
+    if !status.trim().starts_with('2') {
+        return Err(error::NODE_SELECT_FAILED);
+    }
+    let revision = runtime.current_revision()?;
+    sb4a_core::selection::set(runtime, &revision, group, tag)?;
+    println!("{}", serde_json::json!({ "group": group, "now": tag }));
+    Ok(())
+}
+
+fn select_node_stdin(runtime: &Runtime) -> Result<(), Code> {
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .take(64 * 1024)
+        .read_to_end(&mut raw)
+        .map_err(|_| error::ARGUMENTS_INVALID)?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|_| error::ARGUMENTS_INVALID)?;
+    let group = value
+        .get("group")
+        .and_then(|value| value.as_str())
+        .ok_or(error::ARGUMENTS_INVALID)?;
+    let tag = value
+        .get("tag")
+        .and_then(|value| value.as_str())
+        .ok_or(error::ARGUMENTS_INVALID)?;
+    select_node(runtime, group, tag)
+}
+
+/// Test one node by tag, or every concrete node when no tag is given. The
+/// Clash API's delay check runs the probe through the outbound, so it measures
+/// the actual proxy path rather than a raw TCP handshake.
+fn test_delays(runtime: &Runtime, requested: Option<&str>) -> Result<(), Code> {
+    let credentials = sb4a_core::clash::credentials(runtime)?;
+    api_ready(&credentials)?;
+    let tags: Vec<String> = match requested {
+        Some(tag) => vec![tag.to_owned()],
+        None => node_list(runtime)?
+            .into_iter()
+            .map(|node| node.tag)
+            .collect(),
+    };
+    let credentials = &credentials;
+    let mut results = Vec::new();
+    for chunk in tags.chunks(8) {
+        let tested: Vec<(String, Option<u64>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|tag| scope.spawn(|| (tag.clone(), test_delay(tag, credentials))))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or_else(|_| (String::new(), None)))
+                .collect()
+        });
+        results.extend(
+            tested
+                .into_iter()
+                .map(|(tag, delay)| serde_json::json!({ "tag": tag, "delay": delay })),
+        );
+    }
+    println!("{}", serde_json::json!({ "results": results }));
+    Ok(())
+}
+
+fn api_ready(credentials: &sb4a_core::clash::Credentials) -> Result<(), Code> {
+    let auth = format!("Authorization: Bearer {}", credentials.secret);
+    let url = format!("http://127.0.0.1:{}/proxies", credentials.port);
+    let output = std::process::Command::new("curl")
+        .args(["-fsS", "--max-time", "3", "-H", &auth, &url])
+        .output()
+        .map_err(|_| error::CLASH_UNAVAILABLE)?;
+    if !output.status.success() {
+        return Err(error::CLASH_UNAVAILABLE);
+    }
+    Ok(())
+}
+
+fn test_delay(tag: &str, credentials: &sb4a_core::clash::Credentials) -> Option<u64> {
+    let auth = format!("Authorization: Bearer {}", credentials.secret);
+    let url = format!(
+        "http://127.0.0.1:{}/proxies/{}/delay?url={}&timeout=5000",
+        credentials.port,
+        percent_encode(tag),
+        DELAY_PROBE_URL
+    );
+    let output = std::process::Command::new("curl")
+        .args(["-fsS", "--max-time", "8", "-H", &auth, &url])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    value
+        .get("delay")
+        .and_then(|value| value.as_u64())
+        .filter(|delay| *delay > 0)
+}
+
+/// Names can be emoji or Chinese; the delay endpoint takes one path segment.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for &byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Rewrite a desktop config into a module-portable one and print it.
@@ -179,8 +651,10 @@ fn convert_config() -> Result<(), Code> {
 }
 
 /// Accept a plain sing-box `config.json` and wrap it in the envelope the module
-/// expects, so a config copied from a desktop client works unchanged.
-fn import_config(runtime: &Runtime) -> Result<(), Code> {
+/// expects, so a config copied from a desktop client works unchanged. Every
+/// successful import is registered as a named profile; importing a payload that
+/// is already known reuses the existing profile instead of duplicating it.
+fn import_config(runtime: &Runtime, requested_name: Option<&str>) -> Result<(), Code> {
     let mut raw = Vec::new();
     std::io::stdin()
         .take(snapshot::MAX_CONFIG_BYTES as u64 + 1)
@@ -189,10 +663,267 @@ fn import_config(runtime: &Runtime) -> Result<(), Code> {
     if raw.len() > snapshot::MAX_CONFIG_BYTES {
         return Err(error::SNAPSHOT_TOO_LARGE);
     }
-    apply(runtime, snapshot::decode_any(&raw)?)
+    import_bytes(runtime, &raw, requested_name)
 }
 
-fn apply(runtime: &Runtime, snapshot: Snapshot) -> Result<(), Code> {
+/// Import one of the snapshots exported to `EXPORT_DIR`. The name comes from
+/// `config exports`; reject separators so the app can never name another path.
+fn import_config_file(runtime: &Runtime) -> Result<(), Code> {
+    #[derive(serde::Deserialize)]
+    struct Input {
+        name: String,
+    }
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .take(4096)
+        .read_to_end(&mut raw)
+        .map_err(|_| error::CONFIG_INVALID)?;
+    let input: Input = serde_json::from_slice(&raw).map_err(|_| error::CONFIG_INVALID)?;
+    let path = export_file_path(&input.name)?;
+    let bytes = sb4a_core::atomic::read_limited(&path, snapshot::MAX_CONFIG_BYTES as u64)
+        .map_err(|_| error::CONFIG_INVALID)?;
+    import_bytes(runtime, &bytes, None)
+}
+
+fn import_bytes(runtime: &Runtime, raw: &[u8], requested_name: Option<&str>) -> Result<(), Code> {
+    let mut snapshot = snapshot::decode_any(raw)?;
+    let mut registry = sb4a_core::profiles::load(runtime);
+    sb4a_core::profiles::ensure_current(runtime, &mut registry)?;
+
+    let existing = find_profile_payload(runtime, &registry, &snapshot);
+    let name = match &existing {
+        Some(profile) => profile.name.clone(),
+        None => requested_name
+            .map(|name| unique_name(&registry, name))
+            .unwrap_or_else(|| sb4a_core::profiles::name_for(&registry, &snapshot.profile_name)),
+    };
+    snapshot.profile_name = name.clone();
+
+    let revision = apply(runtime, snapshot)?;
+    if !registry
+        .profiles
+        .iter()
+        .any(|profile| profile.revision == revision)
+    {
+        registry
+            .profiles
+            .push(sb4a_core::profiles::Profile { revision, name });
+        sb4a_core::profiles::save(runtime, &registry)?;
+    }
+    Ok(())
+}
+
+/// Print the stored snapshot for a revision, or write it to `EXPORT_DIR` with
+/// `--save`. The snapshot is the module's own envelope, so a re-import keeps
+/// plugins, ruleset files and the profile name intact.
+fn export_config(runtime: &Runtime, revision: Option<&str>, save: bool) -> Result<(), Code> {
+    let (revision, snapshot) = match revision {
+        Some(revision) => {
+            if !snapshot::is_revision(revision) {
+                return Err(error::REVISION_INVALID);
+            }
+            let path = runtime.path(&["generations", revision, "snapshot.json"]);
+            let snapshot: Snapshot =
+                sb4a_core::atomic::read_json(&path, snapshot::MAX_SNAPSHOT_BYTES)
+                    .map_err(|_| error::REVISION_INVALID)?;
+            snapshot::check(&snapshot)?;
+            (revision.to_owned(), snapshot)
+        }
+        None => {
+            let (revision, snapshot) = runtime.current()?;
+            (revision, snapshot.ok_or(error::CONFIG_MISSING)?)
+        }
+    };
+    let bytes = serde_json::to_vec(&snapshot).map_err(|_| error::SNAPSHOT_INVALID)?;
+    if !save {
+        println!("{}", String::from_utf8_lossy(&bytes));
+        return Ok(());
+    }
+    let dir = std::path::Path::new(EXPORT_DIR);
+    std::fs::create_dir_all(dir).map_err(|_| error::STATE_WRITE_FAILED)?;
+    let name = export_name(&snapshot.profile_name, &revision);
+    sb4a_core::atomic::write(&dir.join(&name), &bytes, 0o644)
+        .map_err(|_| error::STATE_WRITE_FAILED)?;
+    println!(
+        "{}",
+        serde_json::json!({ "name": name, "bytes": bytes.len() })
+    );
+    Ok(())
+}
+
+fn export_name(profile: &str, revision: &str) -> String {
+    let mut slug = String::new();
+    for ch in profile.trim().chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            slug.push(ch);
+        } else if ch == ' ' || ch == '.' {
+            slug.push('-');
+        }
+        if slug.chars().count() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "config" } else { slug };
+    format!("sb4a-{slug}-{}.json", &revision[..12])
+}
+
+fn export_file_path(name: &str) -> Result<PathBuf, Code> {
+    if name.is_empty()
+        || name.len() > 255
+        || name.starts_with('.')
+        || !name.ends_with(".json")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.chars().any(|ch| ch.is_control())
+    {
+        return Err(error::CONFIG_INVALID);
+    }
+    Ok(std::path::Path::new(EXPORT_DIR).join(name))
+}
+
+fn list_exports() -> Result<(), Code> {
+    let mut files = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(EXPORT_DIR) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.')
+                || !name.ends_with(".json")
+                || name.chars().any(|ch| ch.is_control())
+            {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|age| age.as_secs())
+                .unwrap_or(0);
+            files.push((name, metadata.len(), modified));
+        }
+    }
+    files.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    files.truncate(50);
+    let files: Vec<_> = files
+        .into_iter()
+        .map(|(name, bytes, modified)| {
+            serde_json::json!({ "name": name, "bytes": bytes, "modified": modified })
+        })
+        .collect();
+    println!("{}", serde_json::json!({ "files": files }));
+    Ok(())
+}
+
+fn find_profile_payload(
+    runtime: &Runtime,
+    registry: &sb4a_core::profiles::Registry,
+    incoming: &Snapshot,
+) -> Option<sb4a_core::profiles::Profile> {
+    registry.profiles.iter().find_map(|profile| {
+        let path = runtime.path(&["generations", &profile.revision, "snapshot.json"]);
+        let stored: Snapshot =
+            sb4a_core::atomic::read_json(&path, snapshot::MAX_SNAPSHOT_BYTES).ok()?;
+        same_payload(&stored, incoming).then(|| profile.clone())
+    })
+}
+
+fn unique_name(registry: &sb4a_core::profiles::Registry, requested: &str) -> String {
+    let base: String = requested.trim().chars().take(40).collect();
+    let base = if base.is_empty() {
+        sb4a_core::profiles::next_name(registry)
+    } else {
+        base
+    };
+    if !registry.profiles.iter().any(|profile| profile.name == base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|candidate| {
+            !registry
+                .profiles
+                .iter()
+                .any(|profile| &profile.name == candidate)
+        })
+        .unwrap_or(base)
+}
+
+fn list_profiles(runtime: &Runtime) -> Result<(), Code> {
+    let mut registry = sb4a_core::profiles::load(runtime);
+    sb4a_core::profiles::ensure_current(runtime, &mut registry)?;
+    let current = runtime.current_revision()?;
+    let profiles: Vec<_> = registry
+        .profiles
+        .iter()
+        .filter(|profile| {
+            runtime
+                .path(&["generations", &profile.revision, "snapshot.json"])
+                .is_file()
+        })
+        .map(|profile| {
+            serde_json::json!({
+                "revision": profile.revision,
+                "name": profile.name,
+                "active": profile.revision == current,
+            })
+        })
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({ "schemaVersion": 1, "profiles": profiles })
+    );
+    Ok(())
+}
+
+fn use_profile(runtime: &Runtime, revision: &str) -> Result<(), Code> {
+    if !snapshot::is_revision(revision) {
+        return Err(error::REVISION_INVALID);
+    }
+    let registry = sb4a_core::profiles::load(runtime);
+    if !registry
+        .profiles
+        .iter()
+        .any(|profile| profile.revision == revision)
+    {
+        return Err(error::REVISION_INVALID);
+    }
+    let path = runtime.path(&["generations", revision, "snapshot.json"]);
+    let snapshot: Snapshot = sb4a_core::atomic::read_json(&path, snapshot::MAX_SNAPSHOT_BYTES)
+        .map_err(|_| error::ROLLBACK_INVALID)?;
+    snapshot::check(&snapshot)?;
+
+    let guard = runtime.lock()?;
+    let current = runtime.current_revision()?;
+    if current == revision {
+        return Ok(());
+    }
+    let status = runtime.status();
+    let was_running =
+        process::same_process(&status.supervisor) || process::same_process(&status.core);
+    if was_running {
+        Supervisor::stop(runtime)?;
+    }
+    if !current.is_empty() {
+        sb4a_core::atomic::write(&runtime.path(&["previous"]), current.as_bytes(), 0o600)
+            .map_err(|_| error::STATE_WRITE_FAILED)?;
+    }
+    sb4a_core::atomic::write(&runtime.path(&["current"]), revision.as_bytes(), 0o600)
+        .map_err(|_| error::STATE_WRITE_FAILED)?;
+    if was_running {
+        return start_locked(runtime, guard);
+    }
+    runtime.record_event("config_switched");
+    runtime.prune_generations();
+    Ok(())
+}
+
+fn apply(runtime: &Runtime, snapshot: Snapshot) -> Result<String, Code> {
     let guard = runtime.lock()?;
     let (current_revision, current) = runtime.current()?;
     // An empty expectedRevision means "no precondition"; the desktop CLI has no
@@ -202,7 +933,7 @@ fn apply(runtime: &Runtime, snapshot: Snapshot) -> Result<(), Code> {
     }
     if let Some(existing) = &current {
         if same_content(existing, &snapshot) {
-            return Ok(());
+            return Ok(current_revision);
         }
     }
     let revision = runtime.stage(&snapshot)?;
@@ -224,19 +955,317 @@ fn apply(runtime: &Runtime, snapshot: Snapshot) -> Result<(), Code> {
     sb4a_core::atomic::write(&runtime.path(&["current"]), revision.as_bytes(), 0o600)
         .map_err(|_| error::STATE_WRITE_FAILED)?;
     if was_running {
-        return start_locked(runtime, guard);
+        start_locked(runtime, guard)?;
+    } else {
+        runtime.record_event("config_applied");
+        runtime.prune_generations();
     }
-    runtime.record_event("config_applied");
+    Ok(revision)
+}
+
+fn list_subscriptions(runtime: &Runtime) -> Result<(), Code> {
+    let registry = sb4a_core::subscription::load(runtime);
+    let current = runtime.current_revision().unwrap_or_default();
+    let subscriptions: Vec<_> = registry
+        .subscriptions
+        .iter()
+        .map(|sub| {
+            serde_json::json!({
+                "name": sub.name,
+                "url": sub.url,
+                "template": if sub.template.is_empty() { "default" } else { &sub.template },
+                "revision": sub.revision,
+                "nodes": sub.nodes,
+                "active": !sub.revision.is_empty() && sub.revision == current,
+                "updatedAt": sub.updated_at,
+                "userinfo": sub.userinfo,
+                "error": sub.error,
+            })
+        })
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({ "schemaVersion": 1, "subscriptions": subscriptions })
+    );
+    Ok(())
+}
+
+/// App path: name and URL arrive as JSON on stdin so neither has to survive
+/// shell quoting (subscription URLs carry `&`, tokens and unicode names).
+fn add_subscription_stdin(runtime: &Runtime) -> Result<(), Code> {
+    #[derive(serde::Deserialize)]
+    struct Input {
+        name: String,
+        url: String,
+        #[serde(default)]
+        template: String,
+    }
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .take(64 * 1024)
+        .read_to_end(&mut raw)
+        .map_err(|_| error::SUBSCRIPTION_INVALID)?;
+    let input: Input = serde_json::from_slice(&raw).map_err(|_| error::SUBSCRIPTION_INVALID)?;
+    add_subscription(runtime, &input.name, &input.url, &input.template)
+}
+
+fn add_subscription(runtime: &Runtime, name: &str, url: &str, template: &str) -> Result<(), Code> {
+    sb4a_core::subscription::validate_name(name)?;
+    sb4a_core::subscription::validate_url(url)?;
+    if !template.trim().is_empty() {
+        sb4a_core::subscription::load_template(runtime, template.trim())?;
+    }
+    let registry = sb4a_core::subscription::load(runtime);
+    let existing = sb4a_core::subscription::find(&registry, name.trim()).cloned();
+    if existing.is_none()
+        && sb4a_core::profiles::load(runtime)
+            .profiles
+            .iter()
+            .any(|profile| profile.name == name.trim())
+    {
+        return Err(error::SUBSCRIPTION_INVALID);
+    }
+    let subscription = sb4a_core::subscription::upsert(runtime, name, url, template)?;
+    let (revision, nodes, skipped, active) = update_one(runtime, &subscription)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "name": subscription.name,
+            "revision": revision,
+            "nodes": nodes,
+            "skipped": skipped,
+            "active": active,
+        })
+    );
+    Ok(())
+}
+
+fn update_subscription(runtime: &Runtime, name: &str) -> Result<(), Code> {
+    let registry = sb4a_core::subscription::load(runtime);
+    let subscription = sb4a_core::subscription::find(&registry, name)
+        .cloned()
+        .ok_or(error::SUBSCRIPTION_NOT_FOUND)?;
+    let (revision, nodes, skipped, active) = update_one(runtime, &subscription)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "name": subscription.name,
+            "revision": revision,
+            "nodes": nodes,
+            "skipped": skipped,
+            "active": active,
+        })
+    );
+    Ok(())
+}
+
+fn update_all_subscriptions(runtime: &Runtime) -> Result<(), Code> {
+    let names: Vec<String> = sb4a_core::subscription::load(runtime)
+        .subscriptions
+        .iter()
+        .map(|sub| sub.name.clone())
+        .collect();
+    let mut updated = Vec::new();
+    let mut failed = Vec::new();
+    for name in names {
+        let registry = sb4a_core::subscription::load(runtime);
+        let Some(subscription) = sb4a_core::subscription::find(&registry, &name).cloned() else {
+            continue;
+        };
+        match update_one(runtime, &subscription) {
+            Ok((revision, nodes, skipped, active)) => updated.push(serde_json::json!({
+                "name": subscription.name,
+                "revision": revision,
+                "nodes": nodes,
+                "skipped": skipped,
+                "active": active,
+            })),
+            Err(code) => failed.push(serde_json::json!({
+                "name": subscription.name,
+                "error": code.0,
+            })),
+        }
+    }
+    println!(
+        "{}",
+        serde_json::json!({ "updated": updated, "failed": failed })
+    );
+    Ok(())
+}
+
+/// Fetch, convert, stage and (only when the subscription is the running
+/// profile) restart. Inactive subscriptions are staged without interrupting
+/// the current core; `config use` switches to them later.
+fn update_one(
+    runtime: &Runtime,
+    subscription: &sb4a_core::subscription::Subscription,
+) -> Result<(String, usize, usize, bool), Code> {
+    let result = (|| -> Result<(String, usize, usize, bool, sb4a_core::subscription::UserInfo), Code> {
+        let fetched = sb4a_core::subscription::fetch(runtime, &subscription.url)?;
+        let built = sb4a_core::subscription::build(
+            runtime,
+            &fetched.body,
+            &subscription.template,
+        )?;
+        let current = runtime.current_revision()?;
+        let active = !subscription.revision.is_empty() && subscription.revision == current;
+        let snapshot = Snapshot {
+            schema_version: sb4a_core::state::PROTOCOL_VERSION,
+            expected_revision: String::new(),
+            config: built.config,
+            files: Default::default(),
+            plugins: Vec::new(),
+            performance_priority: false,
+            auto_start: false,
+            profile_id: 1,
+            profile_name: subscription.name.clone(),
+        };
+        let revision = if active {
+            apply(runtime, snapshot)?
+        } else {
+            let guard = runtime.lock()?;
+            let revision = runtime.stage(&snapshot)?;
+            sb4a_core::supervisor::check_generation(runtime, &revision)?;
+            drop(guard);
+            revision
+        };
+        register_subscription_profile(runtime, &subscription.name, &revision)?;
+        if !active {
+            runtime.prune_generations();
+        }
+        Ok((
+            revision,
+            built.nodes,
+            built.skipped,
+            active,
+            fetched.userinfo.unwrap_or_default(),
+        ))
+    })();
+
+    let mut registry = sb4a_core::subscription::load(runtime);
+    let Some(entry) = sb4a_core::subscription::find_mut(&mut registry, &subscription.name) else {
+        return Err(error::SUBSCRIPTION_NOT_FOUND);
+    };
+    let saved = match &result {
+        Ok((revision, nodes, _, _, userinfo)) => {
+            entry.revision = revision.clone();
+            entry.nodes = *nodes as u64;
+            entry.updated_at = sb4a_core::subscription::now_secs();
+            entry.userinfo = Some(userinfo.clone());
+            entry.error.clear();
+            sb4a_core::subscription::save(runtime, &registry)
+        }
+        Err(code) => {
+            entry.error = code.0.to_string();
+            let _ = sb4a_core::subscription::save(runtime, &registry);
+            Ok(())
+        }
+    };
+    let (revision, nodes, skipped, active, _) = result?;
+    saved?;
+    Ok((revision, nodes, skipped, active))
+}
+
+fn register_subscription_profile(
+    runtime: &Runtime,
+    name: &str,
+    revision: &str,
+) -> Result<(), Code> {
+    let mut registry = sb4a_core::profiles::load(runtime);
+    sb4a_core::profiles::ensure_current(runtime, &mut registry)?;
+    registry
+        .profiles
+        .retain(|profile| profile.name != name || profile.revision == revision);
+    if !registry
+        .profiles
+        .iter()
+        .any(|profile| profile.revision == revision && profile.name == name)
+    {
+        registry.profiles.push(sb4a_core::profiles::Profile {
+            revision: revision.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    sb4a_core::profiles::save(runtime, &registry)
+}
+
+fn remove_subscription(runtime: &Runtime, name: &str) -> Result<(), Code> {
+    let registry = sb4a_core::subscription::load(runtime);
+    let subscription = sb4a_core::subscription::find(&registry, name)
+        .cloned()
+        .ok_or(error::SUBSCRIPTION_NOT_FOUND)?;
+    let current = runtime.current_revision()?;
+    if !subscription.revision.is_empty() && subscription.revision == current {
+        return Err(error::SUBSCRIPTION_ACTIVE);
+    }
+    if !subscription.revision.is_empty() {
+        let mut profiles = sb4a_core::profiles::load(runtime);
+        profiles.profiles.retain(|profile| {
+            !(profile.name == subscription.name && profile.revision == subscription.revision)
+        });
+        sb4a_core::profiles::save(runtime, &profiles)?;
+    }
+    sb4a_core::subscription::remove(runtime, name)?;
     runtime.prune_generations();
+    println!("{}", serde_json::json!({ "name": name }));
+    Ok(())
+}
+
+fn list_templates(runtime: &Runtime) -> Result<(), Code> {
+    let templates: Vec<_> = sb4a_core::subscription::list_templates(runtime)
+        .into_iter()
+        .map(|name| {
+            serde_json::json!({
+                "name": name,
+                "builtin": name == "default",
+            })
+        })
+        .collect();
+    println!("{}", serde_json::json!({ "templates": templates }));
+    Ok(())
+}
+
+fn show_template(runtime: &Runtime, name: &str) -> Result<(), Code> {
+    let template = sb4a_core::subscription::load_template(runtime, name)?;
+    println!("{template}");
+    Ok(())
+}
+
+fn import_template(runtime: &Runtime, name: &str) -> Result<(), Code> {
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .take((1 << 20) + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| error::TEMPLATE_INVALID)?;
+    sb4a_core::subscription::save_template(runtime, name, &raw)?;
+    println!("{}", serde_json::json!({ "name": name }));
+    Ok(())
+}
+
+fn remove_template(runtime: &Runtime, name: &str) -> Result<(), Code> {
+    if sb4a_core::subscription::load(runtime)
+        .subscriptions
+        .iter()
+        .any(|sub| sub.template == name)
+    {
+        return Err(error::TEMPLATE_INVALID);
+    }
+    sb4a_core::subscription::remove_template(runtime, name)?;
+    println!("{}", serde_json::json!({ "name": name }));
     Ok(())
 }
 
 fn same_content(a: &Snapshot, b: &Snapshot) -> bool {
+    a.profile_name == b.profile_name && same_payload(a, b)
+}
+
+/// The config payload without its display name; re-importing the same config
+/// under a new name must reuse the existing profile, not duplicate it.
+fn same_payload(a: &Snapshot, b: &Snapshot) -> bool {
     a.schema_version == b.schema_version
         && a.performance_priority == b.performance_priority
         && a.auto_start == b.auto_start
         && a.profile_id == b.profile_id
-        && a.profile_name == b.profile_name
         && a.config == b.config
         && a.files == b.files
         && a.plugins == b.plugins
@@ -269,7 +1298,9 @@ fn start_locked(runtime: &Runtime, guard: sb4a_core::atomic::Lock) -> Result<(),
     let _ = std::fs::remove_file(runtime.path(&["runtime", "ready"]));
 
     let mut child = spawn_supervisor()?;
-    drop(guard);
+    // Keep the operation lock until this start finishes: a concurrent apply or
+    // share toggle must not stop or replace the supervisor mid-start.
+    let _guard = guard;
 
     let deadline = Instant::now() + Duration::from_secs(270);
     while Instant::now() < deadline {
@@ -279,11 +1310,21 @@ fn start_locked(runtime: &Runtime, guard: sb4a_core::atomic::Lock) -> Result<(),
             return Ok(());
         }
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
-            return Err(error::CORE_START_FAILED);
+            return Err(start_error(runtime));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
     Err(error::STARTUP_TIMEOUT)
+}
+
+/// The supervisor records why it gave up; surface a routing failure instead of
+/// flattening everything into `core_start_failed`.
+fn start_error(runtime: &Runtime) -> Code {
+    if runtime.status().error == error::SHARE_ROUTING_FAILED.0 {
+        error::SHARE_ROUTING_FAILED
+    } else {
+        error::CORE_START_FAILED
+    }
 }
 
 /// The supervisor must outlive the short CLI call that starts it.
@@ -297,6 +1338,97 @@ fn spawn_supervisor() -> Result<std::process::Child, Code> {
         .stderr(std::process::Stdio::null());
     process::detach(&mut command);
     command.spawn().map_err(|_| error::SUPERVISOR_START_FAILED)
+}
+
+fn share_status(runtime: &Runtime) -> Result<(), Code> {
+    let share = sb4a_core::share::load(runtime);
+    let state = runtime.status();
+    let alive = process::same_process(&state.supervisor) || process::same_process(&state.core);
+    if !alive {
+        // A supervisor killed without Drop cannot clean its own rules; opening
+        // the status page is a safe place to remove the leftovers.
+        sb4a_core::share::routing_remove();
+    }
+    let running = state.phase == "connected";
+    println!(
+        "{}",
+        serde_json::json!({
+            "enabled": share.enabled,
+            "running": running,
+            "port": sb4a_core::share::PORT,
+        })
+    );
+    Ok(())
+}
+
+/// Toggle the LAN transparent inbound. The share file is the source of truth;
+/// a running core is restarted so the effective config and firewall pick it up.
+/// The new config is checked before the restart, and a rejected share is rolled
+/// back to the previous core.
+fn set_share(runtime: &Runtime, enabled: bool) -> Result<(), Code> {
+    let guard = runtime.lock()?;
+    let previous = sb4a_core::share::load(runtime).enabled;
+    if enabled && runtime.current_revision()?.is_empty() {
+        return Err(error::CONFIG_MISSING);
+    }
+    let status = runtime.status();
+    let was_running =
+        process::same_process(&status.supervisor) || process::same_process(&status.core);
+    if previous == enabled {
+        if !enabled {
+            // Also clears rules left by a supervisor killed without Drop.
+            sb4a_core::share::routing_remove();
+            return Ok(());
+        }
+        if was_running {
+            return Ok(());
+        }
+        // Enabled in the file but stopped: fall through and start the core.
+    } else if was_running {
+        Supervisor::stop(runtime)?;
+    }
+    if previous != enabled {
+        sb4a_core::share::save(runtime, enabled)?;
+        let revision = runtime.current_revision()?;
+        if !revision.is_empty() {
+            if let Err(code) = sb4a_core::supervisor::check_generation(runtime, &revision) {
+                let _ = sb4a_core::share::save(runtime, previous);
+                if was_running {
+                    if let Err(restore) = start_locked(runtime, guard) {
+                        runtime.record_event("share_restore_failed");
+                        return Err(restore);
+                    }
+                }
+                return Err(code);
+            }
+        }
+    }
+    if enabled || was_running {
+        if let Err(code) = start_locked(runtime, guard) {
+            if previous != enabled {
+                let _ = sb4a_core::share::save(runtime, previous);
+                if was_running {
+                    if let Ok(guard) = runtime.lock() {
+                        if let Err(restore) = start_locked(runtime, guard) {
+                            runtime.record_event("share_restore_failed");
+                            return Err(restore);
+                        }
+                    }
+                }
+            }
+            return Err(code);
+        }
+    } else {
+        sb4a_core::share::routing_remove();
+    }
+    if previous != enabled {
+        runtime.record_event(if enabled {
+            "share_enabled"
+        } else {
+            "share_disabled"
+        });
+    }
+    Ok(())
 }
 
 /// Boot runs from `service.sh`, so it returns as soon as the supervisor is
@@ -357,4 +1489,100 @@ fn rollback(runtime: &Runtime) -> Result<(), Code> {
     }
     runtime.record_event("config_rolled_back");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_trace;
+
+    #[test]
+    fn export_names_are_portable_and_unique() {
+        let revision = "d0d4be377dde6c06f3289b34e674a7825ee12571aa3d9ad9c6c86a4d5972b385";
+        assert_eq!(
+            super::export_name("imported", revision),
+            "sb4a-imported-d0d4be377dde.json"
+        );
+        assert_eq!(
+            super::export_name(" 我的 配置/x ", revision),
+            "sb4a-我的-配置x-d0d4be377dde.json"
+        );
+        assert_eq!(
+            super::export_name("", revision),
+            "sb4a-config-d0d4be377dde.json"
+        );
+    }
+
+    #[test]
+    fn import_file_names_cannot_escape_the_export_folder() {
+        assert!(super::export_file_path("sb4a-imported-d0d4be377dde.json").is_ok());
+        assert!(super::export_file_path("../escape.json").is_err());
+        assert!(super::export_file_path("a/b.json").is_err());
+        assert!(super::export_file_path(".hidden.json").is_err());
+        assert!(super::export_file_path("config.txt").is_err());
+        assert!(super::export_file_path("").is_err());
+    }
+
+    #[test]
+    fn trace_parses_ip_and_country() {
+        let text = "fl=1\nip=203.0.113.7\nloc=JP\ntls=TLSv1.3\n";
+        assert_eq!(
+            parse_trace(text),
+            Some(("203.0.113.7".to_owned(), "JP".to_owned()))
+        );
+        assert_eq!(
+            parse_trace("ip=2001:db8::1\nloc=DE\n"),
+            Some(("2001:db8::1".to_owned(), "DE".to_owned()))
+        );
+    }
+
+    #[test]
+    fn trace_rejects_garbage() {
+        assert_eq!(parse_trace("loc=JP\n"), None);
+        assert_eq!(parse_trace("ip=not-an-ip\n"), None);
+        assert_eq!(parse_trace(""), None);
+    }
+
+    #[test]
+    fn nodes_skip_groups_and_ports_are_required() {
+        let config = serde_json::json!({
+            "outbounds": [
+                {"type": "selector", "tag": "sel", "outbounds": ["a"]},
+                {"type": "direct", "tag": "direct"},
+                {"type": "hysteria2", "tag": "a", "server": "1.2.3.4", "server_port": 443},
+                {"type": "trojan", "tag": "no-port", "server": "example.com"}
+            ]
+        });
+        let nodes = super::nodes_from_config(&config);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].tag, "a");
+        assert_eq!(nodes[0].port, 443);
+    }
+
+    #[test]
+    fn groups_keep_config_order_and_defaults() {
+        let config = serde_json::json!({
+            "outbounds": [
+                {"type": "selector", "tag": "main", "outbounds": ["a", "b"], "default": "b"},
+                {"type": "urltest", "tag": "auto", "outbounds": ["a", "b"]},
+                {"type": "hysteria2", "tag": "a", "server": "1.2.3.4", "server_port": 443}
+            ]
+        });
+        let groups = super::groups_from_config(&config);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].tag, "main");
+        assert_eq!(groups[0].now, "b");
+        assert!(groups[0].selectable);
+        assert_eq!(groups[1].tag, "auto");
+        assert_eq!(groups[1].now, "a");
+        assert!(!groups[1].selectable);
+    }
+
+    #[test]
+    fn percent_encodes_unicode_tags() {
+        assert_eq!(super::percent_encode("HY2-443"), "HY2-443");
+        assert_eq!(
+            super::percent_encode("🚀 节点选择"),
+            "%F0%9F%9A%80%20%E8%8A%82%E7%82%B9%E9%80%89%E6%8B%A9"
+        );
+    }
 }
