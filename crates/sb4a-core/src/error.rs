@@ -84,6 +84,9 @@ codes! {
     SUBSCRIPTION_ACTIVE    => "subscription_active",
     TEMPLATE_INVALID       => "template_invalid",
     SHARE_ROUTING_FAILED   => "share_routing_failed",
+    SHARE_DISABLED         => "share_disabled",
+    SHARE_NOT_RUNNING      => "share_not_running",
+    DNS_ROUTING_FAILED     => "dns_routing_failed",
     MODULE_OPERATION_FAILED => "module_operation_failed",
 }
 

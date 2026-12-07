@@ -85,6 +85,17 @@ sb4a config convert < config.json > portable.json
 | `geosite_cn.srs` / `.../geo/geosite/cn.json` → `geosite:cn` | 桌面规则集文件不在手机上 |
 | 剔除无法映射的本地规则集，并清掉引用它的规则 | 比如 GUI 的 `direct.json`，里面有 `process_path: /opt/homebrew/bin/cloudflared`，无法移植 |
 
+**手机自己的 DNS 会自动进 TUN。** Android 的解析器走 netd，netd 发出的
+:53 包带有网络标记。TUN 配置带 `hijack-dns` 时，模块只给这些已标记的 :53
+流量补一个 fwmark 并路由进 TUN，配置里的 DNS 分流（remote / local）因此对系统
+DNS 同样生效。订阅配置里的 `route_exclude_address`（私网）或
+`route_exclude_address_set`（如 `geoip-cn`）不会再让局域网 / 国内 DNS 绕过
+sing-box，避免 `www.google.com` 被运营商 DNS 投毒成假地址。未标记的 :53
+（sing-box 自己的上游解析、root shell）不劫持，不会形成回环。没有 TUN 或没有
+`hijack-dns` 的配置不接管，系统 DNS 保持原样；这里只管 IPv4，内核没有 iptables
+时也退化为原来的直连 DNS。局域网主机名（如 `.lan`）现在也走配置的 DNS；需要
+本地解析时，在 `dns.rules` 里加一条 local 服务器的规则。
+
 无法映射的 **remote** 规则集会保留——核心自己会下载。
 
 实测：一份 123KB / 263 个 outbound / 21 个 rule_set 的真实配置，
@@ -164,6 +175,7 @@ sb4a config convert < config.json > portable.json
 | `ruleset update` | 重新下载当前配置引用的全部规则集 |
 | `share status` | 热点共享状态（enabled / running）和端口 |
 | `share on` / `off` | 开启 / 关闭热点透明转发（必要时启动或重启核心） |
+| `share refresh` | 按当前上行接口重装共享规则，不重启核心 |
 | `logs` | 最近状态事件 |
 | `module` | 模块信息 |
 
@@ -172,6 +184,9 @@ sb4a config convert < config.json > portable.json
 `nodes` / `delay` / `node select` 输出节点数据、`sub` / `template`
 输出订阅或模板数据、`ruleset status` 输出规则集状态、`share status` 输出热点共享
 状态，以上除外）。
+
+`sb4a help` 或 `sb4a --help` 列出全部命令，`sb4a help <group>` 查看一组命令；
+`sb4a --version` 打印版本。帮助不需要 root。
 
 ### 常用组合
 
@@ -215,6 +230,8 @@ printf '{"name":"<file>"}' | sb4a config import --file
 # 让同一热点下的设备透明分流
 sb4a share on
 sb4a share status
+# 切换 Wi-Fi / 移动数据后重装规则
+sb4a share refresh
 sb4a share off
 ```
 
@@ -233,8 +250,9 @@ revision 持久化）；「订阅」页可以添加订阅地址（名称 + 链�
 存到手机的 `Download/sb4a/`。导入页除了剪贴板还可以直接点选这个目录里的 `.json`
 恢复。设置里的「热点共享」开关用 `sb4a share` 开启透明转发：连接手机热点的设备
 不需要设置代理，TCP / UDP 和公网 DNS 自动进入当前配置的分流；局域网 DNS 和私网
-目标直连。热点内设备共享出口，
-公共热点不要开启。
+目标直连。开关在设置页停留时每 10 秒同步一次 `share status`，外部用 CLI 改了状态也会
+自动更新；共享开启且核心在运行时会出现「重新应用共享规则」，对应
+`sb4a share refresh`。热点内设备共享出口，公共热点不要开启。
 设置里有开机自启、
 规则集、日志入口和关于；规则集页按当前配置引用列出每个规则集的来源、缓存状态和
 文件大小，可以一键重新下载全部。导入配置、节点延迟、代理组、订阅、添加订阅、
@@ -278,10 +296,14 @@ best-effort：设备缺 ip6tables 或 IPv6 TPROXY 时只共享 IPv4，核心仍�
 安装 fwmark `0x53530000/0xffff0000`、pref 8500、table 21331 的 policy rule，并在
 INPUT 丢弃对 2080 的直接连接。关闭共享、核心退出或下一次启动时清理规则；快照和
 配置列表不变，开着核心时会重启，核心停着时会启动。`sb4a share status` 返回
-`enabled`（偏好）、`running`（核心是否 connected）和端口。
+`enabled`（偏好）、`running`（核心是否 connected）、端口和 `refresh` 能力标记。
 
 规则在核心启动时按当时的默认路由识别上行接口，所以建议先打开热点再开启共享；
-之后切换 Wi-Fi / 移动数据等上行后，重新开关一次共享让规则按新接口安装。
+之后切换 Wi-Fi / 移动数据等上行后，用 `sb4a share refresh` 按新接口重装规则，
+不必重启核心。App 设置页在共享开启且核心运行时也会显示「重新应用共享规则」
+（老模块不带 `refresh` 标记时不显示）。`share refresh` 在共享未开启时返回
+`share_disabled`，核心未运行时返回 `share_not_running`；如果新规则安装失败，
+会停止核心，避免共享看起来还开着、热点客户端却直连。
 
 客户端连上手机热点即可，**不需要设置任何代理**；公网 DNS、QUIC 和普通 TCP 都会
 进入当前配置的分流。热点内的设备共享手机的分流和出口，安全性由热点自身的 WPA2
@@ -584,8 +606,8 @@ bash scripts/test-integration.sh   # 端到端（假 core）
 `status` 会校验记录里的 PID 是否真的还活着。被 `SIGKILL` 的 supervisor
 会留下陈旧的 `connected`，`status` 读到这样的记录会当场修正并写回磁盘。
 
-错误码共 58 个，都是稳定的短字符串（如 `config_invalid`、
-`ruleset_fetch_failed`、`share_routing_failed`、`revision_conflict`）。错误码绝不携带原始文本或
+错误码共 61 个，都是稳定的短字符串（如 `config_invalid`、
+`ruleset_fetch_failed`、`share_routing_failed`、`dns_routing_failed`、`revision_conflict`）。错误码绝不携带原始文本或
 凭据——核心的真实报错在 `runtime/check.log` 和 `runtime/core.log` 里。
 
 ---

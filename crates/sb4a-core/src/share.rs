@@ -7,8 +7,11 @@
 //! profile. Clients need no proxy settings.
 
 use crate::error::{self, Code};
+use crate::runtime::Runtime;
 use serde::{Deserialize, Serialize};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
 
 const SCHEMA_VERSION: i32 = 1;
 const TAG: &str = "sb4a-share-in";
@@ -21,6 +24,8 @@ const TABLE: &str = "21331";
 const PREF: &str = "8500";
 const LEGACY_FWMARK: &str = "0x53/0x53";
 const LEGACY_TABLE: &str = "2080";
+const RULES_LOCK: &str = "share-rules.lock";
+const RULES_LOCK_WAIT: Duration = Duration::from_secs(2);
 const INTERFACES: &[&str] = &[
     "ap+", "swlan+", "softap+", "wlan+", "rndis+", "usb+", "eth+", "p2p+", "br+",
 ];
@@ -112,18 +117,25 @@ fn apply(config: &mut serde_json::Value, enabled: bool) {
 /// Dropping it removes the rules again, including when the core exits early.
 pub struct RoutingGuard {
     active: bool,
+    runtime: Arc<Runtime>,
 }
 
 impl RoutingGuard {
-    pub fn start(enabled: bool) -> Result<Self, Code> {
+    pub fn start(runtime: Arc<Runtime>, enabled: bool) -> Result<Self, Code> {
         if enabled {
-            routing_apply()?;
-            Ok(Self { active: true })
+            routing_apply(&runtime)?;
+            Ok(Self {
+                active: true,
+                runtime,
+            })
         } else {
             // A supervisor killed without Drop leaves its rules behind; the
             // next start must not inherit a black hole on 2080.
-            routing_remove();
-            Ok(Self { active: false })
+            routing_remove(&runtime);
+            Ok(Self {
+                active: false,
+                runtime,
+            })
         }
     }
 }
@@ -131,16 +143,23 @@ impl RoutingGuard {
 impl Drop for RoutingGuard {
     fn drop(&mut self) {
         if self.active {
-            routing_remove();
+            routing_remove(&self.runtime);
         }
     }
 }
 
-pub fn routing_apply() -> Result<(), Code> {
-    routing_remove();
+/// Serialize rule edits between the supervisor and CLI commands. A refresh and
+/// a core restart must not remove each other's freshly installed rules.
+fn rules_lock(runtime: &Runtime) -> Option<crate::atomic::Lock> {
+    crate::atomic::Lock::acquire(&runtime.path(&["runtime", RULES_LOCK]), RULES_LOCK_WAIT).ok()
+}
+
+pub fn routing_apply(runtime: &Runtime) -> Result<(), Code> {
+    let _lock = rules_lock(runtime).ok_or(error::SHARE_ROUTING_FAILED)?;
+    remove_locked();
     let uplinks = uplink_interfaces()?;
     if let Err(code) = install_routing(&uplinks) {
-        routing_remove();
+        remove_locked();
         return Err(code);
     }
     Ok(())
@@ -369,7 +388,13 @@ fn install_input(program: &str) -> Result<(), Code> {
     Ok(())
 }
 
-pub fn routing_remove() {
+pub fn routing_remove(runtime: &Runtime) {
+    if let Some(_lock) = rules_lock(runtime) {
+        remove_locked();
+    }
+}
+
+fn remove_locked() {
     remove_family("iptables");
     remove_family("ip6tables");
     remove_ipv6_policy();
@@ -495,7 +520,7 @@ fn remove_legacy() {
     );
 }
 
-fn run(program: &str, args: &[&str]) -> bool {
+pub(crate) fn run(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -505,7 +530,7 @@ fn run(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn capture(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn capture(program: &str, args: &[&str]) -> Option<String> {
     Command::new(program)
         .args(args)
         .stdin(Stdio::null())

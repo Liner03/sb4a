@@ -6,6 +6,7 @@
 
 pub mod atomic;
 pub mod clash;
+pub mod dns;
 pub mod endpoint;
 pub mod error;
 pub mod portable;

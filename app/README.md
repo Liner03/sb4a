@@ -65,10 +65,14 @@ JSON it prints. The module and the CLI stay the source of truth.
   public DNS follow the active config. LAN DNS and private / LAN destinations
   stay direct; the phone's own uplink is excluded, direct connections to the
   proxy port are dropped, and IPv4 is required while IPv6 is best-effort. The
-  switch reads `enabled` and `running` from `sb4a share status` when 设置 opens
-  and on the app bar refresh; its subtitle reads 已开启，热点设备自动分流 when on,
-  已开启，核心未运行 when the preference is on but the core is down, and
-  热点设备连接后自动分流 when off. Every device on the hotspot shares the exit, so
+  switch reads `enabled` from `sb4a share status` when 设置 opens, on the app bar
+  refresh and every 10 s while 设置 stays open, so a change made by the CLI shows
+  up without another tap; the core's phase comes from the separate 10 s status
+  poll. Its subtitle reads 已开启，热点设备自动分流
+  when on, 已开启，核心未运行 when the preference is on but the core is down, and
+  热点设备连接后自动分流 when off. When sharing is on and the core is connected, a
+  重新应用共享规则 button runs `sb4a share refresh`; use it after switching Wi-Fi or
+  mobile data so the uplink exclusion follows the new default route. Every device on the hotspot shares the exit, so
   it should not be enabled on a public hotspot. ICMP is not proxied. Toggling
   may restart or start the core, so the app shows the global busy bar.
 - The ruleset page reads `sb4a ruleset status` on open and on the app bar

@@ -85,6 +85,12 @@ impl Supervisor {
     /// Run until stopped. Retries the core with 1/2/4 s backoff.
     pub fn run(&self, revision: &str, snapshot: &Snapshot) -> Result<(), Code> {
         self.runtime.init().map_err(|_| error::STATE_WRITE_FAILED)?;
+        // Clear rules left by a supervisor killed without Drop before the new
+        // TUN exists; otherwise they would point at a dead core or an empty
+        // table. Share rules are normally replaced by its own guard later, but
+        // a start that fails before that would leave the old TPROXY chain.
+        crate::share::routing_remove(&self.runtime);
+        crate::dns::routing_remove();
         process::independent_cgroup()?;
         let supervisor = process::identity(std::process::id() as i32)?;
         {
@@ -232,7 +238,7 @@ impl Supervisor {
         );
         let share = crate::share::load(&self.runtime);
         crate::share::install(&mut config, share.enabled);
-        let _routing = crate::share::RoutingGuard::start(share.enabled)?;
+        let _routing = crate::share::RoutingGuard::start(Arc::clone(&self.runtime), share.enabled)?;
         let effective = generation.join("run/effective.json");
         crate::atomic::write_json(&effective, &config).map_err(|_| error::STATE_WRITE_FAILED)?;
         // The core writes its diagnostics here; without it a bad config only
@@ -304,6 +310,9 @@ impl Supervisor {
                 return Ok(());
             }
             if self.runtime.path(&["runtime", "ready"]).exists() {
+                // Keep the phone's own DNS inside the TUN before reporting the
+                // core as connected; Drop removes the mark when it exits.
+                let _dns = crate::dns::RoutingGuard::start(&self.runtime, &config);
                 self.update(|state| {
                     if state.phase != "connected" {
                         state.phase = "connected".into();
@@ -350,7 +359,8 @@ impl Supervisor {
     pub fn stop(runtime: &Runtime) -> Result<(), Code> {
         let state = runtime.status();
         if !process::same_process(&state.supervisor) && !process::same_process(&state.core) {
-            crate::share::routing_remove();
+            crate::share::routing_remove(runtime);
+            crate::dns::routing_remove();
             return Ok(());
         }
         crate::atomic::write(&runtime.path(&["runtime", "stop"]), b"stop", 0o600)
@@ -376,7 +386,8 @@ impl Supervisor {
                 final_state.error.clear();
                 let _ = runtime.write_state(&final_state);
                 runtime.record_event("core_stopped");
-                crate::share::routing_remove();
+                crate::share::routing_remove(runtime);
+                crate::dns::routing_remove();
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));

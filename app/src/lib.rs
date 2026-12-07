@@ -26,6 +26,7 @@ const STATUS_CMD: &str = "out=$(/data/adb/modules/sb4a/bin/sb4a status 2>/dev/nu
 const LOG_CMD: &str =
     "tail -n 300 /data/adb/sb4a/runtime/core.log 2>/dev/null || echo '(暂无日志)'";
 const REFRESH_EVERY: Duration = Duration::from_secs(10);
+const SHARE_REFRESH_EVERY: Duration = Duration::from_secs(10);
 const IP_REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// Matches the CLI's `MAX_CONFIG_BYTES`; bigger clipboard text is rejected
 /// before it crosses the `su` pipe.
@@ -688,8 +689,11 @@ struct Sb4aApp {
     refresh_exports_next: bool,
     share: Option<ShareInfo>,
     share_error: Option<String>,
+    share_error_sticky: bool,
+    share_error_target: Option<bool>,
     share_notice: Option<String>,
     refresh_share_next: bool,
+    last_share_refresh: Instant,
     nodes: Vec<Node>,
     groups: Vec<Group>,
     delays: HashMap<String, Option<u64>>,
@@ -762,8 +766,11 @@ impl Sb4aApp {
             refresh_exports_next: false,
             share: None,
             share_error: None,
+            share_error_sticky: false,
+            share_error_target: None,
             share_notice: None,
             refresh_share_next: false,
+            last_share_refresh: Instant::now(),
             nodes: Vec::new(),
             groups: Vec::new(),
             delays: HashMap::new(),
@@ -841,7 +848,7 @@ impl Sb4aApp {
         if self.refresh_share_next && self.pending.is_none() {
             self.refresh_share_next = false;
             if self.tab == Tab::Settings {
-                self.refresh_share(ctx);
+                self.refresh_share(ctx, false);
             }
         }
         let recv = match self.rx.try_recv() {
@@ -914,7 +921,11 @@ impl Sb4aApp {
                             if let Some(state) = state {
                                 self.status = Some(state);
                             }
-                            self.last_error = Some(error.unwrap_or_else(|| "未知错误".to_owned()));
+                            self.last_error = Some(
+                                error
+                                    .map(|code| unknown_error_text(&code, "状态读取失败"))
+                                    .unwrap_or_else(|| "未知错误".to_owned()),
+                            );
                         }
                         if self.refresh_logs_next {
                             self.refresh_logs_next = false;
@@ -1152,21 +1163,43 @@ impl Sb4aApp {
                 }
             }
             Pending::ShareStatus => {
+                self.last_share_refresh = Instant::now();
                 if result.success {
                     match parse_share(&result.stdout) {
                         Ok(share) => {
-                            self.share = Some(share);
-                            self.share_error = None;
+                            if self
+                                .share
+                                .as_ref()
+                                .is_some_and(|current| current.enabled != share.enabled)
+                            {
+                                self.share_notice = None;
+                            }
+                            self.share = Some(share.clone());
+                            if self.share_error_sticky {
+                                // A rollback leaves the old state; keep the
+                                // error. If the desired state did land, the
+                                // failure no longer describes the state.
+                                if self.share_error_target == Some(share.enabled) {
+                                    self.clear_share_error();
+                                }
+                            } else {
+                                self.clear_share_error();
+                            }
                         }
-                        Err(err) => self.share_error = Some(err),
+                        Err(err) => {
+                            if !self.share_error_sticky {
+                                self.share_error = Some(err);
+                            }
+                        }
                     }
-                } else {
+                } else if !self.share_error_sticky {
                     self.share_error = Some(share_error_text(&cli_error(&result)));
                 }
             }
             Pending::Share(enabled) => {
+                self.last_share_refresh = Instant::now();
                 if result.success {
-                    self.share_error = None;
+                    self.clear_share_error();
                     self.share_notice = Some(if enabled {
                         "热点共享已开启".to_owned()
                     } else {
@@ -1176,11 +1209,27 @@ impl Sb4aApp {
                         share.enabled = enabled;
                     }
                     self.refresh_ip(ctx);
-                    self.refresh_share(ctx);
+                    self.refresh_share(ctx, false);
                 } else {
-                    self.share_error = Some(share_error_text(&cli_error(&result)));
-                    self.refresh_status(ctx);
+                    let code = cli_error(&result);
+                    self.share_error = Some(share_error_text(&code));
+                    self.share_error_sticky = !share_error_transient(&code);
+                    self.share_error_target = Some(enabled);
+                    self.refresh_share(ctx, false);
                 }
+            }
+            Pending::ShareRefresh => {
+                self.last_share_refresh = Instant::now();
+                if result.success {
+                    self.clear_share_error();
+                    self.share_notice = Some("共享规则已重新应用".to_owned());
+                } else {
+                    let code = cli_error(&result);
+                    self.share_error = Some(share_error_text(&code));
+                    self.share_error_sticky = !share_error_transient(&code);
+                    self.share_error_target = None;
+                }
+                self.refresh_status(ctx);
             }
             Pending::Rulesets => {
                 if result.success {
@@ -1224,7 +1273,7 @@ impl Sb4aApp {
                     self.refresh_status(ctx);
                     self.refresh_ip(ctx);
                 } else {
-                    self.last_error = Some(cli_error(&result));
+                    self.last_error = Some(control_error_text(&cli_error(&result)));
                 }
             }
             Pending::Autostart(on) => {
@@ -1234,7 +1283,7 @@ impl Sb4aApp {
                     self.refresh_status(ctx);
                 } else {
                     self.autostart = !on;
-                    self.last_error = Some(cli_error(&result));
+                    self.last_error = Some(control_error_text(&cli_error(&result)));
                 }
             }
         }
@@ -1291,8 +1340,20 @@ impl Sb4aApp {
         self.spawn(ctx, Pending::Exports, format!("{SB4A} config exports"));
     }
 
-    fn refresh_share(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::ShareStatus, format!("{SB4A} share status"));
+    fn refresh_share(&mut self, ctx: &egui::Context, quiet: bool) {
+        self.spawn_with_input(
+            ctx,
+            Pending::ShareStatus,
+            format!("{SB4A} share status"),
+            None,
+            quiet,
+        );
+    }
+
+    fn clear_share_error(&mut self) {
+        self.share_error = None;
+        self.share_error_sticky = false;
+        self.share_error_target = None;
     }
 
     fn finish_import(&mut self, ctx: &egui::Context, result: &CmdResult) {
@@ -1423,7 +1484,7 @@ impl Sb4aApp {
                         Tab::Settings => {
                             self.show_logs = false;
                             self.show_rulesets = false;
-                            self.share_error = None;
+                            self.clear_share_error();
                             self.share_notice = None;
                             self.refresh_share_next = true;
                         }
@@ -1448,7 +1509,7 @@ impl Sb4aApp {
                 self.clear_subs();
                 self.notice = None;
                 if tab == Tab::Settings {
-                    self.share_error = None;
+                    self.clear_share_error();
                     self.share_notice = None;
                     self.refresh_share_next = true;
                 }
@@ -1667,7 +1728,7 @@ impl Sb4aApp {
             }
             UiAction::RefreshSettings => {
                 if self.pending.is_none() {
-                    self.share_error = None;
+                    self.clear_share_error();
                     self.share_notice = None;
                     self.refresh_share_next = true;
                     self.refresh_status(ctx);
@@ -1675,13 +1736,20 @@ impl Sb4aApp {
             }
             UiAction::SetShare(enabled) => {
                 if self.pending.is_none() {
-                    self.share_error = None;
+                    self.clear_share_error();
                     self.share_notice = None;
                     self.spawn(
                         ctx,
                         Pending::Share(enabled),
                         format!("{SB4A} share {}", if enabled { "on" } else { "off" }),
                     );
+                }
+            }
+            UiAction::RefreshShareRouting => {
+                if self.pending.is_none() {
+                    self.clear_share_error();
+                    self.share_notice = None;
+                    self.spawn(ctx, Pending::ShareRefresh, format!("{SB4A} share refresh"));
                 }
             }
             UiAction::ImportConfig => {
@@ -1783,6 +1851,12 @@ impl App for Sb4aApp {
             self.last_refresh = Instant::now();
             self.spawn_with_input(ui.ctx(), Pending::Status, STATUS_CMD.to_owned(), None, true);
         }
+        if self.tab == Tab::Settings
+            && self.pending.is_none()
+            && self.last_share_refresh.elapsed() >= SHARE_REFRESH_EVERY
+        {
+            self.refresh_share(ui.ctx(), true);
+        }
         if !self.ip_pending && self.last_ip_refresh.elapsed() >= IP_REFRESH_EVERY {
             self.refresh_ip(ui.ctx());
         }
@@ -1818,8 +1892,9 @@ impl App for Sb4aApp {
         let share = self.share.clone();
         let share_error = self.share_error.clone();
         let share_notice = self.share_notice.clone();
-        let loading_share = self.pending == Some(Pending::ShareStatus);
+        let loading_share = self.pending == Some(Pending::ShareStatus) && !self.quiet;
         let toggling_share = matches!(self.pending, Some(Pending::Share(_)));
+        let refreshing_share = self.pending == Some(Pending::ShareRefresh);
         let rulesets = self.rulesets.clone();
         let rulesets_error = self.rulesets_error.clone();
         let rulesets_notice = self.rulesets_notice.clone();
@@ -2135,18 +2210,45 @@ impl App for Sb4aApp {
                                                 &mut action,
                                             );
                                             ui.add_space(14.0);
+                                            let share_on =
+                                                share.as_ref().is_some_and(|share| share.enabled);
+                                            let core_running = status
+                                                .as_ref()
+                                                .is_some_and(|state| state.phase == "connected");
                                             share_card(
                                                 ui,
                                                 &p,
                                                 share.as_ref(),
                                                 loading_share,
                                                 toggling_share,
-                                                status.as_ref().is_some_and(|state| {
-                                                    state.phase == "connected"
-                                                }),
+                                                core_running,
                                                 !busy_flag,
                                                 &mut action,
                                             );
+                                            if share_on
+                                                && core_running
+                                                && share
+                                                    .as_ref()
+                                                    .is_some_and(|share| share.refresh)
+                                            {
+                                                ui.add_space(8.0);
+                                                if full_button(
+                                                    ui,
+                                                    &p,
+                                                    if refreshing_share {
+                                                        "正在重新应用…"
+                                                    } else {
+                                                        "重新应用共享规则"
+                                                    },
+                                                    false,
+                                                    !busy_flag,
+                                                    "share-refresh",
+                                                )
+                                                .clicked()
+                                                {
+                                                    action = Some(UiAction::RefreshShareRouting);
+                                                }
+                                            }
                                             ui.add_space(14.0);
                                             rulesets_row(ui, &p, !busy_flag, &mut action);
                                             ui.add_space(14.0);
@@ -2194,6 +2296,7 @@ enum Pending {
     Export,
     ShareStatus,
     Share(bool),
+    ShareRefresh,
     Ruleset,
     Start,
     Stop,
@@ -2234,6 +2337,7 @@ enum UiAction {
     ExportConfig,
     RefreshSettings,
     SetShare(bool),
+    RefreshShareRouting,
     UpdateRulesets,
     Back,
 }
@@ -5634,6 +5738,8 @@ struct ExportsPayload {
 struct ShareInfo {
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    refresh: bool,
 }
 
 #[derive(Deserialize)]
@@ -5748,16 +5854,109 @@ fn parse_share(stdout: &str) -> Result<ShareInfo, String> {
     serde_json::from_str(stdout.trim()).map_err(|err| format!("热点共享状态解析失败：{err}"))
 }
 
+fn known_error_text(message: &str) -> Option<&'static str> {
+    Some(match message {
+        "arguments_invalid" => "命令参数不正确",
+        "root_required" => "需要 root 权限：请在 APatch 中允许本应用",
+        "cgroup_unavailable" => "系统不支持独立 cgroup",
+        "cgroup_move_failed" => "无法迁移核心进程",
+        "config_missing" => "还没有配置",
+        "config_invalid" => "配置校验失败",
+        "snapshot_invalid" => "配置格式无效",
+        "snapshot_too_large" => "配置超过 8 MB，模块无法导入",
+        "trailing_input" => "输入包含多余内容",
+        "revision_invalid" => "配置不存在或已失效",
+        "revision_conflict" => "配置已被其他操作修改，请刷新",
+        "current_invalid" => "当前配置状态异常",
+        "too_many_files" => "配置包含过多文件",
+        "unsafe_path" => "配置包含不安全的路径",
+        "file_too_large" => "配置里的文件过大",
+        "files_too_large" => "配置里的文件总量过大",
+        "unsafe_directory" => "配置包含不安全的目录",
+        "unsafe_config_path" => "配置包含不可移植的路径",
+        "config_resource_missing" => "配置引用的文件缺失",
+        "dns_required" => "配置缺少 DNS 设置",
+        "app_path_not_portable" => "配置包含不可移植的 App 路径",
+        "plugin_unsupported" => "配置包含不支持的插件",
+        "plugin_invalid" => "插件配置无效",
+        "plugin_config_missing" => "插件配置文件缺失",
+        "plugin_cert_missing" => "插件证书缺失",
+        "module_busy" => "模块正忙，请稍后再试",
+        "module_disabled_or_missing" => "模块已禁用或文件缺失",
+        "state_write_failed" => "无法写入模块状态，请检查存储空间",
+        "supervisor_start_failed" => "无法启动后台服务",
+        "core_start_failed" => "核心启动失败，请查看日志",
+        "core_identity_failed" => "核心进程身份异常",
+        "startup_timeout" => "核心启动超时",
+        "cleanup_timeout_no_restart" => "停止核心超时",
+        "cleanup_required" => "上次核心未清理干净，请重试",
+        "retry_limit_reached" => "核心反复退出，已停止重试",
+        "rollback_missing" => "备份配置缺失",
+        "rollback_invalid" => "配置备份无效",
+        "boot_timeout" => "开机启动超时",
+        "boot_settings_invalid" => "开机设置无效",
+        "process_dead" => "进程已退出",
+        "stat_invalid" => "状态数据无效",
+        "pid_invalid" => "进程号无效",
+        "ruleset_unknown" => "未知或无效的规则集",
+        "ruleset_fetch_failed" => "规则集下载失败，请检查网络",
+        "ruleset_corrupt" => "规则集文件损坏，请重试",
+        "ruleset_url_invalid" => "规则集地址无效",
+        "ip_lookup_failed" => "出口 IP 查询失败",
+        "clash_unavailable" => "核心未运行，无法连接 Clash API",
+        "node_select_failed" => "节点切换失败",
+        "subscription_not_found" => "订阅不存在，请刷新",
+        "subscription_invalid" => "名称或链接无效",
+        "subscription_fetch_failed" => "拉取订阅失败，请检查链接和网络",
+        "subscription_format_unsupported" => "订阅格式不支持",
+        "subscription_convert_failed" => "订阅里没有可用的节点",
+        "subscription_active" => "订阅正在使用，请先切换到其他配置",
+        "template_invalid" => "配置模板无效",
+        "share_routing_failed" => "防火墙规则安装失败",
+        "share_disabled" => "热点共享未开启",
+        "share_not_running" => "核心未运行，无法重新应用共享",
+        "dns_routing_failed" => "系统 DNS 接管失败，域名解析可能被投毒",
+        "module_operation_failed" => "模块操作失败",
+        _ => return None,
+    })
+}
+
+fn unknown_error_text(message: &str, prefix: &str) -> String {
+    match known_error_text(message) {
+        Some(text) => text.to_owned(),
+        None => format!("{prefix}：{message}"),
+    }
+}
+
 fn share_error_text(message: &str) -> String {
     match message {
         "config_missing" => "还没有配置，无法开启热点共享".to_owned(),
         "config_invalid" => "配置校验失败，热点共享没有开启".to_owned(),
         "core_start_failed" => "核心启动失败，热点共享没有开启".to_owned(),
         "startup_timeout" => "核心启动超时，热点共享没有开启".to_owned(),
-        "share_routing_failed" => "防火墙规则安装失败，热点共享没有开启".to_owned(),
+        "share_routing_failed" => "防火墙规则安装失败，热点共享未生效".to_owned(),
+        "share_disabled" => "热点共享未开启，无法重新应用".to_owned(),
+        "share_not_running" => "核心未运行，无法重新应用共享".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("操作失败：{message}"),
+        _ => unknown_error_text(message, "共享操作失败"),
+    }
+}
+
+fn share_error_transient(code: &str) -> bool {
+    matches!(
+        code,
+        "module_busy" | "root_required" | "share_not_running" | "module_operation_failed"
+    )
+}
+
+fn control_error_text(message: &str) -> String {
+    match message {
+        "config_missing" => "还没有配置，无法启动核心".to_owned(),
+        "config_invalid" => "配置校验失败，无法启动核心".to_owned(),
+        "cgroup_unavailable" => "系统限制，无法运行操作".to_owned(),
+        "cgroup_move_failed" => "无法迁移核心进程".to_owned(),
+        _ => unknown_error_text(message, "操作失败"),
     }
 }
 
@@ -5768,7 +5967,7 @@ fn export_error_text(message: &str) -> String {
         "revision_invalid" => "配置不存在或已失效".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("操作失败：{message}"),
+        _ => unknown_error_text(message, "导出失败"),
     }
 }
 
@@ -5798,7 +5997,7 @@ fn subscription_error_text(message: &str) -> String {
         "snapshot_too_large" => "订阅生成的配置过大".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("订阅操作失败：{message}"),
+        _ => unknown_error_text(message, "订阅操作失败"),
     }
 }
 
@@ -5890,7 +6089,7 @@ fn select_error_text(message: &str) -> String {
         "node_select_failed" => "该节点无法选择，请刷新后重试".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("切换失败：{message}"),
+        _ => unknown_error_text(message, "切换失败"),
     }
 }
 
@@ -5900,7 +6099,7 @@ fn nodes_error_text(message: &str) -> String {
         "config_missing" => "还没有配置，无法测速".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("测速失败：{message}"),
+        _ => unknown_error_text(message, "测速失败"),
     }
 }
 
@@ -5913,7 +6112,7 @@ fn profile_error_text(message: &str) -> String {
         "revision_conflict" => "配置已被其他操作修改，请刷新".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("操作失败：{message}"),
+        _ => unknown_error_text(message, "操作失败"),
     }
 }
 
@@ -5922,11 +6121,11 @@ fn ruleset_error_text(message: &str) -> String {
         "ruleset_fetch_failed" => "规则集下载失败，请检查网络".to_owned(),
         "ruleset_corrupt" => "规则集文件损坏，请重试".to_owned(),
         "ruleset_url_invalid" => "规则集地址无效".to_owned(),
-        "ruleset_unknown" => "配置里有未知的规则集".to_owned(),
+        "ruleset_unknown" => "未知或无效的规则集".to_owned(),
         "config_missing" => "还没有配置，无法更新规则集".to_owned(),
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
-        _ => format!("更新失败：{message}"),
+        _ => unknown_error_text(message, "更新失败"),
     }
 }
 
@@ -5936,12 +6135,15 @@ fn error_text(result: &CmdResult) -> String {
     if stderr.to_ascii_lowercase().contains("permission denied") {
         return "需要 root 权限：请在 APatch 中允许本应用".to_owned();
     }
-    if !stderr.is_empty() {
-        stderr.to_owned()
-    } else if !stdout.is_empty() {
-        stdout.to_owned()
-    } else {
+    let message = if stderr.is_empty() { stdout } else { stderr };
+    let code = message.strip_prefix("error: ").unwrap_or(message);
+    if let Some(text) = known_error_text(code) {
+        return text.to_owned();
+    }
+    if message.is_empty() {
         "命令失败，没有输出".to_owned()
+    } else {
+        message.to_owned()
     }
 }
 
@@ -5952,17 +6154,24 @@ fn cli_error(result: &CmdResult) -> String {
         }
     }
     // Raw-output commands report `error: <code>` on stderr, not an envelope.
-    let message = error_text(result);
-    message
-        .strip_prefix("error: ")
-        .unwrap_or(message.as_str())
-        .to_owned()
+    let stderr = result.stderr.trim();
+    let stdout = result.stdout.trim();
+    if stderr.to_ascii_lowercase().contains("permission denied") {
+        return "root_required".to_owned();
+    }
+    let message = if stderr.is_empty() { stdout } else { stderr };
+    let code = message.strip_prefix("error: ").unwrap_or(message);
+    if code.is_empty() {
+        "module_operation_failed".to_owned()
+    } else {
+        code.to_owned()
+    }
 }
 
 fn import_error_text(message: &str) -> String {
     match message {
         "config_invalid" => "配置不是有效的 sing-box 配置".to_owned(),
-        "snapshot_invalid" => "配置不是有效的 JSON".to_owned(),
+        "snapshot_invalid" => "配置格式无效".to_owned(),
         "snapshot_too_large" => "配置超过 8 MB，模块无法导入".to_owned(),
         "config_missing" => "配置缺少必要内容".to_owned(),
         "config_resource_missing" => "配置引用的文件缺失".to_owned(),
@@ -5971,7 +6180,7 @@ fn import_error_text(message: &str) -> String {
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
         "core_start_failed" => "配置已保存，但核心启动失败".to_owned(),
         "startup_timeout" => "配置已保存，但核心启动超时".to_owned(),
-        _ => format!("导入失败：{message}"),
+        _ => unknown_error_text(message, "导入失败"),
     }
 }
 

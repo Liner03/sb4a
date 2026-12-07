@@ -20,6 +20,9 @@ const EXPORT_DIR: &str = "/sdcard/Download/sb4a";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if handle_help(&args) {
+        return;
+    }
     let runtime = runtime_from_exe();
 
     let error = if !is_root() {
@@ -34,7 +37,7 @@ fn main() {
     // envelope would corrupt the pipe, so they report errors through stderr and
     // the exit code.
     let raw = match args.as_slice() {
-        [command] if command == "ip" || command == "nodes" => true,
+        [command] if command == "ip" || command == "nodes" || command == "module" => true,
         [group, action] if group == "config" && (action == "convert" || action == "list") => true,
         [group, action, ..] if group == "config" && (action == "export" || action == "exports") => {
             true
@@ -43,6 +46,11 @@ fn main() {
         [command, ..] if command == "sub" || command == "template" => true,
         [group, action] if group == "ruleset" && action == "status" => true,
         [command, action] if command == "share" && action == "status" => true,
+        [command, action, flag]
+            if command == "share" && action == "status" && flag == "--no-clean" =>
+        {
+            true
+        }
         [group, action, ..] if group == "node" && action == "select" => true,
         _ => false,
     };
@@ -72,6 +80,202 @@ fn main() {
     }
 }
 
+const HELP: &str = "\
+sb4a — sing-box root module control
+
+Usage:
+  sb4a <command> [arguments]
+  sb4a help <group>
+  sb4a --version
+
+Service:
+  status                    print the core state as JSON
+  start | stop | restart | reload
+                            control the core
+  logs                      print recent status events
+  ip                        print the current exit IP
+  autostart on|off          start the core at boot
+  module                    print module information
+
+Configuration:
+  config list               list saved profiles
+  config use <revision>     switch the active profile
+  config import             import a config or snapshot from stdin
+  config import --file      import a file from Download/sb4a
+  config export [--save]    print or save the active snapshot
+  config exports            list exported files
+  config apply|validate     apply or validate a snapshot from stdin
+  config convert            print a portable config
+  config rollback           restore the previous generation
+
+Subscriptions:
+  sub list | add | update | remove
+  template list | show | import | remove
+
+Nodes and rulesets:
+  nodes                     list proxy groups and concrete outbounds
+  node select <group> <tag> switch a selector member
+  delay [tag]               test node latency
+  ruleset status | list | update | download
+
+Hotspot sharing:
+  share status              print enabled / running / port
+  share on | off            enable or disable transparent sharing
+  share refresh             reinstall rules for the current uplink
+
+Run `sb4a help <group>` for one group.
+";
+
+const HELP_CONFIG: &str = "\
+sb4a config
+
+  config list
+  config use <revision>
+  config export [<revision>]
+  config export --save
+  config exports
+  config import [--name <name>]
+  config import --file
+  config convert
+  config apply|validate < snapshot.json
+  config rollback
+
+`config import` and `config apply|validate` read stdin. `config export --save`
+writes to Download/sb4a.
+";
+
+const HELP_SUB: &str = "\
+sb4a sub / template
+
+  sub list
+  sub add                    read {\"name\",\"url\",\"template\"} JSON from stdin
+  sub add <name> <url> [template]
+  sub update [name]
+  sub remove <name>
+
+  template list
+  template show <name>
+  template import <name>     read the template from stdin
+  template remove <name>
+";
+
+const HELP_NODE: &str = "\
+sb4a node / delay
+
+  nodes
+  node select <group> <tag>
+  node select                read {\"group\",\"tag\"} JSON from stdin
+  delay [tag]
+
+`delay` needs a running core: it probes through the loopback Clash API.
+";
+
+const HELP_RULESET: &str = "\
+sb4a ruleset
+
+  ruleset status
+  ruleset list
+  ruleset update
+  ruleset download <family> <code> [url]
+";
+
+const HELP_SHARE: &str = "\
+sb4a share
+
+  share status
+  share on
+  share off
+  share refresh
+
+`share refresh` reinstalls the firewall rules for the current default route;
+use it after switching Wi-Fi / mobile data. It does not restart the core on
+success and returns share_disabled, share_not_running or share_routing_failed
+when it cannot apply. If the old rules cannot be replaced, the core is stopped
+so hotspot clients are not left silently unproxied.
+";
+
+const HELP_SERVICE: &str = "\
+sb4a service
+
+  status
+  start
+  stop
+  restart | reload
+  logs
+  ip
+  autostart on|off
+  module
+
+`status` prints the JSON envelope; `ip` prints {\"ip\",\"country\"}.
+";
+
+fn handle_help(args: &[String]) -> bool {
+    if let [help, flag] = args {
+        if help == "help" && matches!(flag.as_str(), "-V" | "--version") {
+            println!("sb4a {}", env!("CARGO_PKG_VERSION"));
+            return true;
+        }
+    }
+    if let Some(topic) = help_topic(args) {
+        match topic {
+            Some(topic) => print_help_topic(topic),
+            None => print!("{HELP}"),
+        }
+        return true;
+    }
+    if let [arg] = args {
+        if matches!(arg.as_str(), "-V" | "--version") {
+            println!("sb4a {}", env!("CARGO_PKG_VERSION"));
+            return true;
+        }
+    }
+    false
+}
+
+fn help_topic(args: &[String]) -> Option<Option<&str>> {
+    if args.len() > 1 && args.iter().any(|arg| is_help_flag(arg)) {
+        return Some(
+            args.iter()
+                .find(|arg| arg.as_str() != "help" && !arg.starts_with('-'))
+                .map(String::as_str),
+        );
+    }
+    match args {
+        [] => Some(None),
+        [arg] if arg == "help" || is_help_flag(arg) => Some(None),
+        [help, topic] if help == "help" => Some(Some(topic)),
+        _ => None,
+    }
+}
+
+fn is_help_flag(arg: &str) -> bool {
+    matches!(arg, "-h" | "--help")
+}
+
+fn print_help_topic(topic: &str) {
+    match group_help(topic) {
+        Some(text) => print!("{text}"),
+        None => {
+            eprintln!("sb4a: unknown help topic `{topic}`");
+            eprint!("{HELP}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn group_help(topic: &str) -> Option<&'static str> {
+    Some(match topic {
+        "config" => HELP_CONFIG,
+        "sub" | "template" => HELP_SUB,
+        "node" | "nodes" | "delay" => HELP_NODE,
+        "ruleset" => HELP_RULESET,
+        "share" => HELP_SHARE,
+        "service" | "status" | "start" | "stop" | "restart" | "reload" | "logs" | "ip"
+        | "autostart" | "module" => HELP_SERVICE,
+        _ => return None,
+    })
+}
+
 fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
@@ -95,7 +299,18 @@ fn runtime_from_exe() -> Runtime {
 
 fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
     match args {
-        [command] if command == "status" || command == "module" || command == "logs" => Ok(()),
+        [command] if command == "status" || command == "logs" => Ok(()),
+        [command] if command == "module" => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "moduleDir": runtime.module_dir().display().to_string(),
+                    "dataDir": runtime.root().display().to_string(),
+                })
+            );
+            Ok(())
+        }
         [command] if command == "ip" => ip_lookup(),
         [command] if command == "nodes" => list_nodes(runtime),
         [group, action] if group == "node" && action == "select" => select_node_stdin(runtime),
@@ -173,7 +388,15 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
             );
             Ok(())
         }
-        [command, action] if command == "share" && action == "status" => share_status(runtime),
+        [command, action] if command == "share" && action == "status" => {
+            share_status(runtime, true)
+        }
+        [command, action, flag]
+            if command == "share" && action == "status" && flag == "--no-clean" =>
+        {
+            share_status(runtime, false)
+        }
+        [command, action] if command == "share" && action == "refresh" => refresh_share(runtime),
         [command, action] if command == "share" && (action == "on" || action == "off") => {
             set_share(runtime, action == "on")
         }
@@ -1340,14 +1563,24 @@ fn spawn_supervisor() -> Result<std::process::Child, Code> {
     command.spawn().map_err(|_| error::SUPERVISOR_START_FAILED)
 }
 
-fn share_status(runtime: &Runtime) -> Result<(), Code> {
+fn share_status(runtime: &Runtime, clean: bool) -> Result<(), Code> {
     let share = sb4a_core::share::load(runtime);
     let state = runtime.status();
     let alive = process::same_process(&state.supervisor) || process::same_process(&state.core);
-    if !alive {
+    if clean && !alive {
         // A supervisor killed without Drop cannot clean its own rules; opening
-        // the status page is a safe place to remove the leftovers.
-        sb4a_core::share::routing_remove();
+        // the status page is a safe place to remove the leftovers. Do not race
+        // an external start/restart: those hold the control lock and install
+        // their own rules.
+        if let Ok(_guard) = runtime.try_lock() {
+            let state = runtime.status();
+            let alive =
+                process::same_process(&state.supervisor) || process::same_process(&state.core);
+            if !alive {
+                sb4a_core::share::routing_remove(runtime);
+                sb4a_core::dns::routing_remove();
+            }
+        }
     }
     let running = state.phase == "connected";
     println!(
@@ -1356,8 +1589,43 @@ fn share_status(runtime: &Runtime) -> Result<(), Code> {
             "enabled": share.enabled,
             "running": running,
             "port": sb4a_core::share::PORT,
+            "refresh": true,
         })
     );
+    Ok(())
+}
+
+/// Reinstall the firewall and policy-routing rules for the current default
+/// route. Switching Wi-Fi / mobile data changes the uplink that must stay out
+/// of the TPROXY chain; restarting the core is unnecessary for that.
+fn refresh_share(runtime: &Runtime) -> Result<(), Code> {
+    let _guard = runtime.lock()?;
+    if !runtime.enabled() {
+        return Err(error::MODULE_DISABLED);
+    }
+    if !sb4a_core::share::load(runtime).enabled {
+        return Err(error::SHARE_DISABLED);
+    }
+    if runtime.status().phase != "connected" {
+        return Err(error::SHARE_NOT_RUNNING);
+    }
+    if let Err(code) = sb4a_core::share::routing_apply(runtime) {
+        // routing_apply removed the old rules before it failed. A running core
+        // with sharing on and no TPROXY rules would silently send hotspot
+        // clients direct; stop it so the UI shows sharing as not running.
+        let _ = Supervisor::stop(runtime);
+        runtime.record_event(code.0);
+        return Err(code);
+    }
+    // The core must own the rules while it is connected. A restart in progress
+    // gets a fresh set from its own guard when it becomes ready; keeping this
+    // refresh's rules alive for a retry that may never reach that point would
+    // leave sharing on with no owner.
+    if runtime.status().phase != "connected" {
+        sb4a_core::share::routing_remove(runtime);
+        return Err(error::SHARE_NOT_RUNNING);
+    }
+    runtime.record_event("share_routing_refreshed");
     Ok(())
 }
 
@@ -1377,7 +1645,10 @@ fn set_share(runtime: &Runtime, enabled: bool) -> Result<(), Code> {
     if previous == enabled {
         if !enabled {
             // Also clears rules left by a supervisor killed without Drop.
-            sb4a_core::share::routing_remove();
+            if !was_running {
+                sb4a_core::dns::routing_remove();
+            }
+            sb4a_core::share::routing_remove(runtime);
             return Ok(());
         }
         if was_running {
@@ -1419,7 +1690,8 @@ fn set_share(runtime: &Runtime, enabled: bool) -> Result<(), Code> {
             return Err(code);
         }
     } else {
-        sb4a_core::share::routing_remove();
+        sb4a_core::share::routing_remove(runtime);
+        sb4a_core::dns::routing_remove();
     }
     if previous != enabled {
         runtime.record_event(if enabled {
@@ -1584,5 +1856,71 @@ mod tests {
             super::percent_encode("🚀 节点选择"),
             "%F0%9F%9A%80%20%E8%8A%82%E7%82%B9%E9%80%89%E6%8B%A9"
         );
+    }
+
+    #[test]
+    fn refresh_share_checks_module_and_share_state() {
+        let base = std::env::temp_dir().join(format!("sb4a-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let module = base.join("module");
+        std::fs::create_dir_all(&module).unwrap();
+        let runtime = super::Runtime::new(&data, &module);
+        assert_eq!(
+            super::refresh_share(&runtime).unwrap_err(),
+            super::error::MODULE_DISABLED
+        );
+        std::fs::write(module.join("module.prop"), "version=v0.2.0\n").unwrap();
+        assert_eq!(
+            super::refresh_share(&runtime).unwrap_err(),
+            super::error::SHARE_DISABLED
+        );
+        sb4a_core::share::save(&runtime, true).unwrap();
+        assert_eq!(
+            super::refresh_share(&runtime).unwrap_err(),
+            super::error::SHARE_NOT_RUNNING
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn help_lists_every_topic() {
+        for topic in [
+            "config", "sub", "template", "node", "nodes", "delay", "ruleset", "share", "service",
+            "status", "reload",
+        ] {
+            assert!(super::group_help(topic).is_some(), "{topic}");
+        }
+        assert!(super::HELP.contains("\n  module"));
+        assert!(super::HELP.contains("reload"));
+        assert!(super::HELP_CONFIG.contains("config export --save"));
+        assert!(super::group_help("nope").is_none());
+    }
+
+    #[test]
+    fn help_dispatch_handles_flags_anywhere() {
+        let args = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| item.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(super::help_topic(&args(&[])), Some(None));
+        assert_eq!(super::help_topic(&args(&["help"])), Some(None));
+        assert_eq!(
+            super::help_topic(&args(&["share", "--help"])),
+            Some(Some("share"))
+        );
+        assert_eq!(
+            super::help_topic(&args(&["share", "refresh", "--help"])),
+            Some(Some("share"))
+        );
+        assert_eq!(
+            super::help_topic(&args(&["help", "config"])),
+            Some(Some("config"))
+        );
+        assert_eq!(super::help_topic(&args(&["help", "--help"])), Some(None));
+        assert_eq!(super::help_topic(&args(&["status"])), None);
+        assert_eq!(super::help_topic(&args(&["--version"])), None);
     }
 }
