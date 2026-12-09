@@ -8,9 +8,11 @@ use sb4a_core::runtime::Runtime;
 use sb4a_core::snapshot::{self, Snapshot};
 use sb4a_core::state::Response;
 use sb4a_core::supervisor::Supervisor;
-use std::io::Read;
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 const DATA_ROOT: &str = "/data/adb/sb4a";
@@ -24,6 +26,21 @@ fn main() {
         return;
     }
     let runtime = runtime_from_exe();
+
+    if args.as_slice() == ["bridge"] {
+        let error = if !is_root() {
+            Some(error::ROOT_REQUIRED)
+        } else if let Err(code) = process::independent_cgroup() {
+            Some(code)
+        } else {
+            bridge(&runtime).err()
+        };
+        if let Some(code) = error {
+            eprintln!("error: {}", sanitize(&code));
+            std::process::exit(1);
+        }
+        return;
+    }
 
     let error = if !is_root() {
         Some(error::ROOT_REQUIRED)
@@ -78,6 +95,312 @@ fn main() {
     if !response.ok {
         std::process::exit(1);
     }
+}
+
+/// Long-lived bridge for the Android app. Newline-delimited JSON over
+/// stdin/stdout: status is pushed once per second, and each request runs this
+/// same binary with an argv vector (never a shell). The app is the only writer
+/// on the pipe, so the pipe itself is the authorization boundary.
+fn bridge(runtime: &Runtime) -> Result<(), Code> {
+    let running = Arc::new(AtomicBool::new(true));
+    let (line_tx, line_rx) = mpsc::channel::<String>();
+    let (tick_tx, tick_rx) = mpsc::channel::<()>();
+
+    std::thread::spawn(move || {
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        for line in line_rx {
+            if writeln!(out, "{line}").is_err() || out.flush().is_err() {
+                break;
+            }
+        }
+    });
+
+    let _ = line_tx.send(
+        serde_json::json!({
+            "event": "ready",
+            "version": env!("CARGO_PKG_VERSION"),
+        })
+        .to_string(),
+    );
+
+    {
+        let sender = line_tx.clone();
+        let running = Arc::clone(&running);
+        std::thread::spawn(move || {
+            let runtime = runtime_from_exe();
+            let mut tick: u64 = 0;
+            loop {
+                if !running.load(Ordering::Relaxed) {
+                    break;
+                }
+                let text = status_text(&runtime, tick % 10 == 0);
+                let event = serde_json::json!({ "event": "status", "text": text });
+                if sender.send(event.to_string()).is_err() {
+                    break;
+                }
+                tick = tick.wrapping_add(1);
+                match tick_rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+    }
+
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let id = value
+            .get("id")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        match value
+            .get("cmd")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+        {
+            "run" => {
+                let args: Vec<String> = value
+                    .get("argv")
+                    .and_then(|value| value.as_array())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let input = value
+                    .get("input")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned);
+                if args.is_empty()
+                    || matches!(
+                        args[0].as_str(),
+                        "bridge" | "help" | "--help" | "-h" | "--version"
+                    )
+                {
+                    let _ = line_tx.send(bridge_error(id, "arguments_invalid"));
+                    continue;
+                }
+                let sender = line_tx.clone();
+                std::thread::spawn(move || {
+                    let result = run_bridge_child(&args, input.as_deref());
+                    let _ = sender.send(
+                        serde_json::json!({
+                            "id": id,
+                            "ok": result.success,
+                            "code": result.code,
+                            "stdout": result.stdout,
+                            "stderr": result.stderr,
+                        })
+                        .to_string(),
+                    );
+                });
+            }
+            "logs" => {
+                let lines = value
+                    .get("lines")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(300)
+                    .min(5000) as usize;
+                let text = tail_log(runtime, lines);
+                let _ = line_tx.send(
+                    serde_json::json!({
+                        "id": id,
+                        "ok": true,
+                        "code": 0,
+                        "stdout": text,
+                        "stderr": "",
+                    })
+                    .to_string(),
+                );
+            }
+            "status" => {
+                let _ = tick_tx.send(());
+                let _ = line_tx.send(
+                    serde_json::json!({
+                        "id": id,
+                        "ok": true,
+                        "code": 0,
+                        "stdout": "",
+                        "stderr": "",
+                    })
+                    .to_string(),
+                );
+            }
+            "ping" => {
+                let _ = line_tx.send(
+                    serde_json::json!({
+                        "id": id,
+                        "ok": true,
+                        "code": 0,
+                        "stdout": "",
+                        "stderr": "",
+                    })
+                    .to_string(),
+                );
+            }
+            _ => {
+                let _ = line_tx.send(bridge_error(id, "arguments_invalid"));
+            }
+        }
+    }
+    running.store(false, Ordering::Relaxed);
+    Ok(())
+}
+
+struct BridgeChild {
+    success: bool,
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_bridge_child(args: &[String], input: Option<&str>) -> BridgeChild {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => return bridge_child_error(format!("无法定位 sb4a：{err}")),
+    };
+    let mut command = Command::new(exe);
+    command
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => return bridge_child_error(format!("命令执行失败：{err}")),
+    };
+    if let Some(input) = input {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+    }
+    match child.wait_with_output() {
+        Ok(output) => BridgeChild {
+            success: output.status.success(),
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+        Err(err) => bridge_child_error(format!("命令执行失败：{err}")),
+    }
+}
+
+fn bridge_child_error(message: String) -> BridgeChild {
+    BridgeChild {
+        success: false,
+        code: -1,
+        stdout: String::new(),
+        stderr: message,
+    }
+}
+
+fn bridge_error(id: u64, code: &str) -> String {
+    serde_json::json!({
+        "id": id,
+        "ok": false,
+        "code": code,
+        "stdout": "",
+        "stderr": format!("error: {code}"),
+    })
+    .to_string()
+}
+
+fn status_text(runtime: &Runtime, with_night: bool) -> String {
+    let state = runtime.status();
+    let pid = state.core.pid;
+    let response = Response::new(state, None);
+    let mut text = serde_json::to_string(&response).unwrap_or_default();
+    text.push_str("\n__SB4A_AUTOSTART__\n");
+    if let Ok(raw) = std::fs::read_to_string(runtime.path(&["boot.json"])) {
+        text.push_str(raw.trim());
+    }
+    text.push_str("\n__SB4A_CORE_MEM__\n");
+    if let Some(mem) = core_mem(pid) {
+        text.push_str(&mem);
+    }
+    text.push_str("\n__SB4A_NIGHT__\n");
+    if with_night {
+        if let Some(night) = night_mode() {
+            text.push_str(&night);
+        }
+    }
+    text
+}
+
+fn core_mem(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let mut rss = 0u64;
+    let mut anon = 0u64;
+    for line in raw.lines() {
+        if let Some(value) = line.strip_prefix("VmRSS:") {
+            if let Some(parsed) = value
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                rss = parsed;
+            }
+        } else if let Some(value) = line.strip_prefix("RssAnon:") {
+            if let Some(parsed) = value
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                anon = parsed;
+            }
+        }
+    }
+    (rss > 0).then(|| format!("{rss} {anon}"))
+}
+
+fn night_mode() -> Option<String> {
+    let output = Command::new("cmd")
+        .args(["uimode", "night"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines()
+        .find(|line| line.contains("Night mode"))
+        .map(|line| line.trim().to_owned())
+}
+
+fn tail_log(runtime: &Runtime, lines: usize) -> String {
+    const WINDOW: u64 = 256 * 1024;
+    let path = runtime.path(&["runtime", "core.log"]);
+    let mut file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(_) => return "(暂无日志)".to_owned(),
+    };
+    let length = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = length.saturating_sub(WINDOW);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return "(暂无日志)".to_owned();
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return "(暂无日志)".to_owned();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut items: Vec<&str> = text.lines().collect();
+    if start > 0 && !items.is_empty() {
+        items.remove(0);
+    }
+    let begin = items.len().saturating_sub(lines);
+    items[begin..].join("\n")
 }
 
 const HELP: &str = "\
@@ -499,6 +822,9 @@ fn parse_trace(text: &str) -> Option<(String, String)> {
 }
 
 const DELAY_PROBE_URL: &str = "https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204";
+/// One curl process per probe; cap the fan-out so a large subscription cannot
+/// exhaust the phone while still testing dozens of nodes at once.
+const DELAY_CONCURRENCY: usize = 32;
 
 struct NodeInfo {
     tag: String,
@@ -772,7 +1098,7 @@ fn test_delays(runtime: &Runtime, requested: Option<&str>) -> Result<(), Code> {
     };
     let credentials = &credentials;
     let mut results = Vec::new();
-    for chunk in tags.chunks(8) {
+    for chunk in tags.chunks(DELAY_CONCURRENCY) {
         let tested: Vec<(String, Option<u64>)> = std::thread::scope(|scope| {
             let handles: Vec<_> = chunk
                 .iter()

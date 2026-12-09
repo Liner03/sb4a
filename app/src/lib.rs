@@ -4,15 +4,18 @@
 //! The module stays CLI-first: this app only runs the existing `sb4a` binary
 //! through `su` and renders its JSON. No core logic is duplicated here.
 //!
-//! The visual language is the FlClash dashboard: near-black canvas, large
-//! soft-shadowed cards, tonal blocks, one vivid brand accent, a hero figure,
-//! a circular start/stop control, paired speed tiles and a floating dock.
+//! The visual language is Material 3: tonal surfaces, a green seed colour,
+//! one native navigation bar, grouped list rows and a large status control.
+//! The dashboard composition follows the conventional VPN console.
 
 #![cfg(target_os = "android")]
 
 use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -22,20 +25,20 @@ use serde::Deserialize;
 use winit::platform::android::activity::AndroidApp;
 
 const SB4A: &str = "/data/adb/modules/sb4a/bin/sb4a";
-const STATUS_CMD: &str = "out=$(/data/adb/modules/sb4a/bin/sb4a status 2>/dev/null); printf '%s\\n' \"$out\"; echo __SB4A_AUTOSTART__; cat /data/adb/sb4a/boot.json 2>/dev/null || true; echo __SB4A_CORE_MEM__; pid=$(printf '%s' \"$out\" | sed -n 's/.*\"core\":{\"pid\":\\([0-9][0-9]*\\).*/\\1/p'); [ -n \"$pid\" ] && awk '/^VmRSS:/{rss=$2} /^RssAnon:/{anon=$2} END{if (rss != \"\") print rss, anon}' /proc/$pid/status 2>/dev/null; echo __SB4A_NIGHT__; cmd uimode night 2>/dev/null || true";
-const LOG_CMD: &str =
-    "tail -n 300 /data/adb/sb4a/runtime/core.log 2>/dev/null || echo '(暂无日志)'";
-const REFRESH_EVERY: Duration = Duration::from_secs(10);
 const SHARE_REFRESH_EVERY: Duration = Duration::from_secs(10);
 const IP_REFRESH_EVERY: Duration = Duration::from_secs(60);
+/// Bridge request ids at or above this range belong to the exit-IP lane.
+const IP_ID_BASE: u64 = 1_000_000;
+
+fn bridge_args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
 /// Matches the CLI's `MAX_CONFIG_BYTES`; bigger clipboard text is rejected
 /// before it crosses the `su` pipe.
 const MAX_IMPORT_BYTES: usize = 8 << 20;
-const RADIUS: u8 = 30;
-const DOCK_HEIGHT: f32 = 64.0;
-const DOCK_TOP: f32 = 8.0;
-const DOCK_BOTTOM: f32 = 10.0;
-const DOCK_SIDE: f32 = 10.0;
+const RADIUS: u8 = 20;
+const GROUP_RADIUS: u8 = 16;
+const NAV_HEIGHT: f32 = 80.0;
 
 const BOLD_FAMILY: &str = "sb4a-bold";
 static BOLD_LOADED: AtomicBool = AtomicBool::new(false);
@@ -264,54 +267,57 @@ struct Palette {
     error_container: egui::Color32,
     on_error_container: egui::Color32,
     outline: egui::Color32,
+    outline_variant: egui::Color32,
 }
 
 impl Palette {
     fn light() -> Self {
-        let primary = egui::Color32::from_rgb(29, 124, 70);
+        let primary = egui::Color32::from_rgb(0, 109, 59);
         Self {
             dark: false,
-            page: egui::Color32::from_rgb(242, 245, 241),
+            page: egui::Color32::from_rgb(247, 251, 244),
             card: egui::Color32::WHITE,
-            tone: egui::Color32::from_rgb(237, 241, 236),
-            tone2: egui::Color32::from_rgb(226, 231, 226),
-            on_page: egui::Color32::from_rgb(23, 27, 23),
-            on_page_variant: egui::Color32::from_rgb(89, 97, 90),
+            tone: egui::Color32::from_rgb(237, 244, 234),
+            tone2: egui::Color32::from_rgb(225, 233, 222),
+            on_page: egui::Color32::from_rgb(25, 29, 24),
+            on_page_variant: egui::Color32::from_rgb(65, 73, 65),
             primary,
             on_primary: egui::Color32::WHITE,
-            ok_container: egui::Color32::from_rgb(210, 245, 224),
-            on_ok_container: egui::Color32::from_rgb(6, 57, 27),
-            warn: egui::Color32::from_rgb(122, 89, 0),
-            warn_container: egui::Color32::from_rgb(255, 226, 168),
-            on_warn_container: egui::Color32::from_rgb(42, 29, 0),
-            error: egui::Color32::from_rgb(179, 38, 30),
-            error_container: egui::Color32::from_rgb(249, 222, 220),
-            on_error_container: egui::Color32::from_rgb(65, 14, 11),
-            outline: egui::Color32::from_rgb(118, 125, 118),
+            ok_container: egui::Color32::from_rgb(166, 242, 188),
+            on_ok_container: egui::Color32::from_rgb(0, 33, 14),
+            warn: egui::Color32::from_rgb(106, 78, 0),
+            warn_container: egui::Color32::from_rgb(255, 223, 154),
+            on_warn_container: egui::Color32::from_rgb(42, 28, 0),
+            error: egui::Color32::from_rgb(186, 26, 26),
+            error_container: egui::Color32::from_rgb(255, 218, 214),
+            on_error_container: egui::Color32::from_rgb(65, 0, 2),
+            outline: egui::Color32::from_rgb(113, 121, 112),
+            outline_variant: egui::Color32::from_rgb(193, 201, 191),
         }
     }
 
     fn dark() -> Self {
-        let primary = egui::Color32::from_rgb(91, 227, 141);
+        let primary = egui::Color32::from_rgb(127, 219, 156);
         Self {
             dark: true,
-            page: egui::Color32::from_rgb(14, 16, 15),
-            card: egui::Color32::from_rgb(27, 30, 28),
-            tone: egui::Color32::from_rgb(37, 42, 38),
-            tone2: egui::Color32::from_rgb(47, 53, 48),
-            on_page: egui::Color32::from_rgb(242, 244, 240),
-            on_page_variant: egui::Color32::from_rgb(174, 183, 174),
+            page: egui::Color32::from_rgb(15, 21, 17),
+            card: egui::Color32::from_rgb(26, 33, 27),
+            tone: egui::Color32::from_rgb(36, 44, 37),
+            tone2: egui::Color32::from_rgb(47, 56, 47),
+            on_page: egui::Color32::from_rgb(225, 230, 221),
+            on_page_variant: egui::Color32::from_rgb(191, 201, 190),
             primary,
-            on_primary: egui::Color32::from_rgb(6, 33, 15),
-            ok_container: egui::Color32::from_rgb(21, 59, 37),
-            on_ok_container: egui::Color32::from_rgb(185, 245, 206),
-            warn: egui::Color32::from_rgb(255, 211, 122),
-            warn_container: egui::Color32::from_rgb(74, 58, 0),
-            on_warn_container: egui::Color32::from_rgb(255, 226, 168),
+            on_primary: egui::Color32::from_rgb(0, 57, 29),
+            ok_container: egui::Color32::from_rgb(0, 82, 44),
+            on_ok_container: egui::Color32::from_rgb(166, 242, 188),
+            warn: egui::Color32::from_rgb(245, 200, 76),
+            warn_container: egui::Color32::from_rgb(88, 66, 0),
+            on_warn_container: egui::Color32::from_rgb(255, 223, 154),
             error: egui::Color32::from_rgb(255, 180, 171),
-            error_container: egui::Color32::from_rgb(105, 0, 5),
+            error_container: egui::Color32::from_rgb(147, 0, 10),
             on_error_container: egui::Color32::from_rgb(255, 218, 214),
-            outline: egui::Color32::from_rgb(74, 81, 74),
+            outline: egui::Color32::from_rgb(139, 147, 138),
+            outline_variant: egui::Color32::from_rgb(65, 73, 65),
         }
     }
 
@@ -572,6 +578,23 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManageSection {
+    Profiles,
+    Subscriptions,
+    Nodes,
+}
+
+impl ManageSection {
+    fn title(self) -> &'static str {
+        match self {
+            ManageSection::Profiles => "配置",
+            ManageSection::Subscriptions => "订阅",
+            ManageSection::Nodes => "节点",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ChipTone {
     Idle,
@@ -635,9 +658,25 @@ impl Speeds {
     }
 }
 
+enum BridgeEvent {
+    Ready(u64),
+    Result { id: u64, result: CmdResult },
+    Closed(u64),
+}
+
 struct Sb4aApp {
-    tx: Sender<CmdResult>,
-    rx: Receiver<CmdResult>,
+    events_tx: Sender<BridgeEvent>,
+    events_rx: Receiver<BridgeEvent>,
+    /// Only the newest pushed status matters; queueing them grows without
+    /// bound while the activity is paused.
+    latest_status: Arc<Mutex<Option<(u64, String)>>>,
+    bridge_tx: Option<Sender<String>>,
+    bridge_child: Option<Child>,
+    bridge_gen: u64,
+    bridge_ready: bool,
+    bridge_started: Instant,
+    cmd_gen: u64,
+    pending_gen: u64,
     ip_tx: Sender<(u64, CmdResult)>,
     ip_rx: Receiver<(u64, CmdResult)>,
     ip_seq: u64,
@@ -648,6 +687,8 @@ struct Sb4aApp {
     pending: Option<Pending>,
     quiet: bool,
     queued_action: Option<UiAction>,
+    toast: Option<String>,
+    toast_at: Instant,
     status: Option<State>,
     core_mem: Option<CoreMem>,
     autostart: bool,
@@ -656,7 +697,6 @@ struct Sb4aApp {
     started: bool,
     refresh_logs_next: bool,
     refresh_profiles_next: bool,
-    last_refresh: Instant,
     theme: egui::Theme,
     android_app: AndroidApp,
     top_extra: f32,
@@ -665,16 +705,17 @@ struct Sb4aApp {
     right_extra: f32,
     chrome_ready: bool,
     tab: Tab,
+    manage_section: ManageSection,
     show_logs: bool,
     show_import: bool,
-    show_nodes: bool,
     show_group: Option<String>,
     profiles: Vec<Profile>,
     profiles_error: Option<String>,
     subscriptions: Vec<Subscription>,
     subs_error: Option<String>,
     subs_notice: Option<String>,
-    show_subs: bool,
+    sub_action_error: Option<String>,
+    sub_action_notice: Option<String>,
     show_sub: Option<String>,
     show_sub_add: bool,
     sub_name: String,
@@ -698,6 +739,10 @@ struct Sb4aApp {
     groups: Vec<Group>,
     delays: HashMap<String, Option<u64>>,
     nodes_error: Option<String>,
+    groups_expanded: bool,
+    test_after_nodes: bool,
+    refresh_manage_next: bool,
+    select_prev: Option<(String, String)>,
     import_text: String,
     import_error: Option<String>,
     notice: Option<String>,
@@ -710,11 +755,19 @@ impl Sb4aApp {
         let theme = cc.egui_ctx.theme();
         apply_visuals(&cc.egui_ctx, &Palette::for_theme(theme));
 
-        let (tx, rx) = mpsc::channel();
+        let (events_tx, events_rx) = mpsc::channel();
         let (ip_tx, ip_rx) = mpsc::channel();
         let mut app = Self {
-            tx,
-            rx,
+            events_tx,
+            events_rx,
+            latest_status: Arc::new(Mutex::new(None)),
+            bridge_tx: None,
+            bridge_child: None,
+            bridge_gen: 0,
+            bridge_ready: false,
+            bridge_started: Instant::now(),
+            cmd_gen: 0,
+            pending_gen: 0,
             ip_tx,
             ip_rx,
             ip_seq: 0,
@@ -725,6 +778,8 @@ impl Sb4aApp {
             pending: None,
             quiet: false,
             queued_action: None,
+            toast: None,
+            toast_at: Instant::now(),
             status: None,
             core_mem: None,
             autostart: false,
@@ -733,7 +788,6 @@ impl Sb4aApp {
             started: false,
             refresh_logs_next: true,
             refresh_profiles_next: false,
-            last_refresh: Instant::now(),
             theme,
             android_app,
             top_extra: 0.0,
@@ -742,16 +796,17 @@ impl Sb4aApp {
             right_extra: 0.0,
             chrome_ready: false,
             tab: Tab::Dashboard,
+            manage_section: ManageSection::Profiles,
             show_logs: false,
             show_import: false,
-            show_nodes: false,
             show_group: None,
             profiles: Vec::new(),
             profiles_error: None,
             subscriptions: Vec::new(),
             subs_error: None,
             subs_notice: None,
-            show_subs: false,
+            sub_action_error: None,
+            sub_action_notice: None,
             show_sub: None,
             show_sub_add: false,
             sub_name: String::new(),
@@ -775,12 +830,17 @@ impl Sb4aApp {
             groups: Vec::new(),
             delays: HashMap::new(),
             nodes_error: None,
+            groups_expanded: false,
+            test_after_nodes: false,
+            refresh_manage_next: false,
+            select_prev: None,
             import_text: String::new(),
             import_error: None,
             notice: None,
             speeds: Speeds::default(),
         };
         app.chrome_ready = app.apply_chrome(&cc.egui_ctx);
+        app.start_bridge(&cc.egui_ctx);
         app
     }
 
@@ -839,37 +899,83 @@ impl Sb4aApp {
 
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_ip();
-        if self.refresh_exports_next && self.pending.is_none() {
+        let latest = self.latest_status.lock().unwrap().take();
+        if let Some((generation, text)) = latest {
+            if generation == self.bridge_gen {
+                self.apply_status(ctx, &text);
+            }
+        }
+        if !self.bridge_ready {
+            let dead = self
+                .bridge_child
+                .as_mut()
+                .map(|child| child.try_wait().ok().flatten().is_some())
+                .unwrap_or(true);
+            let timed_out = self.bridge_started.elapsed() > Duration::from_secs(15);
+            if (dead || timed_out) && self.bridge_started.elapsed() >= Duration::from_secs(2) {
+                self.start_bridge(ctx);
+            }
+        }
+        if self.refresh_logs_next && self.bridge_ready && self.pending.is_none() {
+            self.refresh_logs_next = false;
+            self.refresh_logs(ctx);
+        }
+        if self.refresh_exports_next && self.bridge_ready && self.pending.is_none() {
             self.refresh_exports_next = false;
             if self.show_import {
                 self.refresh_exports(ctx);
             }
         }
-        if self.refresh_share_next && self.pending.is_none() {
+        if self.refresh_share_next && self.bridge_ready && self.pending.is_none() {
             self.refresh_share_next = false;
             if self.tab == Tab::Settings {
-                self.refresh_share(ctx, false);
+                self.refresh_share(ctx);
             }
         }
-        let recv = match self.rx.try_recv() {
-            Ok(result) => Some(Ok(result)),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
-        };
-        let Some(recv) = recv else {
-            return;
-        };
-        let Some(pending) = self.pending.take() else {
-            return;
-        };
-        self.quiet = false;
-        self.last_refresh = Instant::now();
-        match recv {
-            Ok(result) => self.handle_result(ctx, pending, result),
-            Err(()) => self.last_error = Some("后台任务异常退出".to_owned()),
+        let mut handled = false;
+        while let Ok(event) = self.events_rx.try_recv() {
+            match event {
+                BridgeEvent::Ready(generation) if generation == self.bridge_gen => {
+                    self.bridge_ready = true;
+                    self.request_status();
+                    if self.tab == Tab::Dashboard {
+                        self.refresh_ip(ctx);
+                    }
+                }
+                BridgeEvent::Result { id, result }
+                    if id == self.pending_gen && self.pending.is_some() =>
+                {
+                    self.quiet = false;
+                    if let Some(pending) = self.pending.take() {
+                        self.handle_result(ctx, pending, result);
+                    }
+                    handled = true;
+                }
+                BridgeEvent::Closed(generation) if generation == self.bridge_gen => {
+                    self.bridge_ready = false;
+                    self.bridge_tx = None;
+                    self.pending = None;
+                    self.quiet = false;
+                    self.last_error = Some("模块连接已断开，正在重连…".to_owned());
+                }
+                _ => {}
+            }
         }
-        if let Some(action) = self.queued_action.take() {
-            self.do_action(ctx, action);
+        if handled {
+            if let Some(action) = self.queued_action.take() {
+                self.do_action(ctx, action);
+            }
+            if self.refresh_manage_next
+                && self.pending.is_none()
+                && self.tab == Tab::Profiles
+                && !self.show_import
+                && self.show_group.is_none()
+                && self.show_sub.is_none()
+                && !self.show_sub_add
+            {
+                self.refresh_manage_next = false;
+                self.refresh_manage_section(ctx);
+            }
         }
     }
 
@@ -885,56 +991,49 @@ impl Sb4aApp {
         }
     }
 
-    fn handle_result(&mut self, ctx: &egui::Context, pending: Pending, result: CmdResult) {
-        match pending {
-            Pending::Status => {
-                if !result.success && result.stdout.trim().is_empty() {
-                    self.last_error = Some(error_text(&result));
-                    return;
-                }
-                match parse_status(&result.stdout) {
-                    Ok((envelope, autostart, night, core_mem)) => {
-                        if let Some(night) = night {
-                            let theme = if night {
-                                egui::Theme::Dark
-                            } else {
-                                egui::Theme::Light
-                            };
-                            if ctx.theme() != theme {
-                                ctx.set_theme(if night {
-                                    egui::ThemePreference::Dark
-                                } else {
-                                    egui::ThemePreference::Light
-                                });
-                            }
-                        }
-                        self.chrome_ready = self.apply_chrome(ctx);
-                        let Envelope { ok, error, state } = envelope;
-                        self.autostart = autostart;
-                        self.core_mem = core_mem;
-                        self.speeds
-                            .update(state.as_ref().and_then(|s| s.stats.as_ref()));
-                        if ok {
-                            self.status = state;
-                            self.last_error = None;
+    fn apply_status(&mut self, ctx: &egui::Context, stdout: &str) {
+        match parse_status(stdout) {
+            Ok((envelope, autostart, night, core_mem)) => {
+                if let Some(night) = night {
+                    let theme = if night {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    };
+                    if ctx.theme() != theme {
+                        ctx.set_theme(if night {
+                            egui::ThemePreference::Dark
                         } else {
-                            if let Some(state) = state {
-                                self.status = Some(state);
-                            }
-                            self.last_error = Some(
-                                error
-                                    .map(|code| unknown_error_text(&code, "状态读取失败"))
-                                    .unwrap_or_else(|| "未知错误".to_owned()),
-                            );
-                        }
-                        if self.refresh_logs_next {
-                            self.refresh_logs_next = false;
-                            self.spawn(ctx, Pending::Logs, LOG_CMD.to_owned());
-                        }
+                            egui::ThemePreference::Light
+                        });
                     }
-                    Err(err) => self.last_error = Some(err),
+                }
+                self.chrome_ready = self.apply_chrome(ctx);
+                let Envelope { ok, error, state } = envelope;
+                self.autostart = autostart;
+                self.core_mem = core_mem;
+                self.speeds
+                    .update(state.as_ref().and_then(|state| state.stats.as_ref()));
+                if ok {
+                    self.status = state;
+                    self.last_error = None;
+                } else {
+                    if let Some(state) = state {
+                        self.status = Some(state);
+                    }
+                    self.last_error = Some(
+                        error
+                            .map(|code| unknown_error_text(&code, "状态读取失败"))
+                            .unwrap_or_else(|| "未知错误".to_owned()),
+                    );
                 }
             }
+            Err(err) => self.last_error = Some(err),
+        }
+    }
+
+    fn handle_result(&mut self, ctx: &egui::Context, pending: Pending, result: CmdResult) {
+        match pending {
             Pending::Logs => {
                 if result.success {
                     self.logs = strip_ansi(&result.stdout);
@@ -968,13 +1067,17 @@ impl Sb4aApp {
                                     self.show_group = None;
                                 }
                             }
-                            if !self.nodes.is_empty() {
-                                self.spawn(ctx, Pending::Delay, format!("{SB4A} delay"));
+                            if !self.nodes.is_empty() && self.test_after_nodes {
+                                self.test_after_nodes = false;
+                                self.spawn(ctx, Pending::Delay, bridge_args(&["delay"]));
+                            } else {
+                                self.test_after_nodes = false;
                             }
                         }
                         Err(err) => self.nodes_error = Some(err),
                     }
                 } else {
+                    self.test_after_nodes = false;
                     self.nodes_error = Some(nodes_error_text(&cli_error(&result)));
                 }
             }
@@ -990,12 +1093,15 @@ impl Sb4aApp {
                         {
                             group.now = selected.now;
                         }
+                        self.select_prev = None;
                         self.nodes_error = None;
                         self.refresh_ip(ctx);
                     } else {
+                        self.revert_select();
                         self.nodes_error = Some("节点切换结果解析失败".to_owned());
                     }
                 } else {
+                    self.revert_select();
                     self.nodes_error = Some(select_error_text(&cli_error(&result)));
                 }
             }
@@ -1051,11 +1157,17 @@ impl Sb4aApp {
                 if updated {
                     self.subs_error = None;
                     self.subs_notice = Some("订阅已更新".to_owned());
+                    self.sub_action_error = None;
+                    self.sub_action_notice = Some("订阅已更新".to_owned());
                     self.notice = None;
                 } else if let Some(failure) = failures.first() {
-                    self.subs_error = Some(subscription_error_text(&failure.error));
+                    let text = subscription_error_text(&failure.error);
+                    self.subs_error = Some(text.clone());
+                    self.sub_action_error = Some(text);
                 } else {
-                    self.subs_error = Some(subscription_error_text(&cli_error(&result)));
+                    let text = subscription_error_text(&cli_error(&result));
+                    self.subs_error = Some(text.clone());
+                    self.sub_action_error = Some(text);
                 }
                 // An active subscription restarts the core on update.
                 self.refresh_logs_next = true;
@@ -1065,15 +1177,18 @@ impl Sb4aApp {
             Pending::SubAdd => {
                 if result.success {
                     self.subs_error = None;
+                    self.sub_action_error = None;
                     self.subs_notice = Some("订阅已添加".to_owned());
                     self.show_sub_add = false;
-                    self.show_subs = true;
+                    self.manage_section = ManageSection::Subscriptions;
                     self.sub_name.clear();
                     self.sub_url.clear();
                     self.refresh_profiles_next = true;
                     self.refresh_subscriptions(ctx);
                 } else {
-                    self.subs_error = Some(subscription_error_text(&cli_error(&result)));
+                    let text = subscription_error_text(&cli_error(&result));
+                    self.subs_error = Some(text.clone());
+                    self.sub_action_error = Some(text);
                     self.refresh_profiles_next = true;
                     self.refresh_subscriptions(ctx);
                 }
@@ -1081,13 +1196,17 @@ impl Sb4aApp {
             Pending::SubRemove => {
                 if result.success {
                     self.subs_error = None;
+                    self.sub_action_error = None;
+                    self.sub_action_notice = None;
                     self.subs_notice = Some("订阅已删除".to_owned());
                     self.show_sub = None;
-                    self.show_subs = true;
+                    self.manage_section = ManageSection::Subscriptions;
                     self.refresh_profiles_next = true;
                     self.refresh_subscriptions(ctx);
                 } else {
-                    self.subs_error = Some(subscription_error_text(&cli_error(&result)));
+                    let text = subscription_error_text(&cli_error(&result));
+                    self.subs_error = Some(text.clone());
+                    self.sub_action_error = Some(text);
                 }
             }
             Pending::SwitchProfile => {
@@ -1146,6 +1265,7 @@ impl Sb4aApp {
             Pending::Export => {
                 if result.success {
                     self.last_error = None;
+                    self.profiles_error = None;
                     let name = serde_json::from_str::<serde_json::Value>(result.stdout.trim())
                         .ok()
                         .and_then(|value| {
@@ -1159,7 +1279,9 @@ impl Sb4aApp {
                         None => "配置已导出到 Download/sb4a".to_owned(),
                     });
                 } else {
-                    self.last_error = Some(export_error_text(&cli_error(&result)));
+                    let text = export_error_text(&cli_error(&result));
+                    self.last_error = Some(text.clone());
+                    self.profiles_error = Some(text);
                 }
             }
             Pending::ShareStatus => {
@@ -1209,13 +1331,13 @@ impl Sb4aApp {
                         share.enabled = enabled;
                     }
                     self.refresh_ip(ctx);
-                    self.refresh_share(ctx, false);
+                    self.refresh_share(ctx);
                 } else {
                     let code = cli_error(&result);
                     self.share_error = Some(share_error_text(&code));
                     self.share_error_sticky = !share_error_transient(&code);
                     self.share_error_target = Some(enabled);
-                    self.refresh_share(ctx, false);
+                    self.refresh_share(ctx);
                 }
             }
             Pending::ShareRefresh => {
@@ -1229,7 +1351,7 @@ impl Sb4aApp {
                     self.share_error_sticky = !share_error_transient(&code);
                     self.share_error_target = None;
                 }
-                self.refresh_status(ctx);
+                self.request_status();
             }
             Pending::Rulesets => {
                 if result.success {
@@ -1270,17 +1392,19 @@ impl Sb4aApp {
                 if result.success {
                     self.last_error = None;
                     self.refresh_logs_next = true;
-                    self.refresh_status(ctx);
                     self.refresh_ip(ctx);
                 } else {
                     self.last_error = Some(control_error_text(&cli_error(&result)));
                 }
+                // Either way, re-read the real phase so the immediate
+                // chip does not outlive a failed command.
+                self.request_status();
             }
             Pending::Autostart(on) => {
                 if result.success {
                     self.last_error = None;
                     self.refresh_logs_next = true;
-                    self.refresh_status(ctx);
+                    self.request_status();
                 } else {
                     self.autostart = !on;
                     self.last_error = Some(control_error_text(&cli_error(&result)));
@@ -1289,65 +1413,212 @@ impl Sb4aApp {
         }
     }
 
-    fn spawn(&mut self, ctx: &egui::Context, pending: Pending, cmd: String) {
-        self.spawn_with_input(ctx, pending, cmd, None, false);
+    fn spawn(&mut self, ctx: &egui::Context, pending: Pending, args: Vec<String>) {
+        let quiet = pending.is_read();
+        self.spawn_with_input(ctx, pending, args, None, quiet);
     }
 
     fn spawn_with_input(
         &mut self,
         ctx: &egui::Context,
         pending: Pending,
-        cmd: String,
-        input: Option<Vec<u8>>,
+        args: Vec<String>,
+        input: Option<String>,
         quiet: bool,
     ) {
         if self.pending.is_some() {
             return;
         }
+        if !self.bridge_ready {
+            self.show_toast("正在连接模块…");
+            return;
+        }
+        self.cmd_gen = self.cmd_gen.wrapping_add(1);
+        self.pending_gen = self.cmd_gen;
         self.pending = Some(pending);
         self.quiet = quiet;
-        self.last_refresh = Instant::now();
-        let tx = self.tx.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let result = run_su_with_input(&cmd, input);
-            let _ = tx.send(result);
-            ctx.request_repaint();
+        let mut request = serde_json::json!({
+            "id": self.pending_gen,
+            "cmd": "run",
+            "argv": args,
         });
+        if let Some(input) = input {
+            request["input"] = serde_json::Value::String(input);
+        }
+        if !self.send_bridge(request) {
+            self.pending = None;
+            self.quiet = false;
+            self.show_toast("模块连接已断开");
+            return;
+        }
+        ctx.request_repaint();
     }
 
-    fn refresh_status(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::Status, STATUS_CMD.to_owned());
+    fn send_bridge(&mut self, value: serde_json::Value) -> bool {
+        let Some(tx) = &self.bridge_tx else {
+            return false;
+        };
+        tx.send(value.to_string()).is_ok()
+    }
+
+    fn request_status(&mut self) {
+        if self.bridge_ready {
+            let _ = self.send_bridge(serde_json::json!({ "cmd": "status" }));
+        }
+    }
+
+    fn refresh_logs(&mut self, ctx: &egui::Context) {
+        if self.pending.is_some() || !self.bridge_ready {
+            return;
+        }
+        self.cmd_gen = self.cmd_gen.wrapping_add(1);
+        self.pending_gen = self.cmd_gen;
+        self.pending = Some(Pending::Logs);
+        self.quiet = true;
+        let request = serde_json::json!({
+            "id": self.pending_gen,
+            "cmd": "logs",
+            "lines": 300,
+        });
+        if !self.send_bridge(request) {
+            self.pending = None;
+            self.quiet = false;
+            return;
+        }
+        ctx.request_repaint();
+    }
+
+    fn start_bridge(&mut self, ctx: &egui::Context) {
+        self.stop_bridge();
+        self.bridge_gen = self.bridge_gen.wrapping_add(1);
+        let generation = self.bridge_gen;
+        let su = if std::path::Path::new("/system/bin/su").exists() {
+            "/system/bin/su"
+        } else {
+            "su"
+        };
+        let mut command = Command::new(su);
+        command
+            .arg("-c")
+            .arg(format!("{SB4A} bridge"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                self.last_error = Some(format!("无法连接模块：{err}"));
+                self.bridge_started = Instant::now();
+                return;
+            }
+        };
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        self.bridge_child = Some(child);
+        let (write_tx, write_rx) = mpsc::channel::<String>();
+        self.bridge_tx = Some(write_tx);
+        if let Some(mut stdin) = stdin {
+            std::thread::spawn(move || {
+                for line in write_rx {
+                    if stdin.write_all(line.as_bytes()).is_err()
+                        || stdin.write_all(b"\n").is_err()
+                        || stdin.flush().is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(stdout) = stdout {
+            let events = self.events_tx.clone();
+            let ip = self.ip_tx.clone();
+            let latest_status = self.latest_status.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().map_while(Result::ok) {
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                        continue;
+                    };
+                    match value.get("event").and_then(|value| value.as_str()) {
+                        Some("ready") => {
+                            let _ = events.send(BridgeEvent::Ready(generation));
+                        }
+                        Some("status") => {
+                            let text = value
+                                .get("text")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            *latest_status.lock().unwrap() = Some((generation, text));
+                        }
+                        _ => {
+                            if let Some(id) = value.get("id").and_then(|value| value.as_u64()) {
+                                let result = CmdResult {
+                                    stdout: value
+                                        .get("stdout")
+                                        .and_then(|value| value.as_str())
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    stderr: value
+                                        .get("stderr")
+                                        .and_then(|value| value.as_str())
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    success: value
+                                        .get("ok")
+                                        .and_then(|value| value.as_bool())
+                                        .unwrap_or(false),
+                                };
+                                if id >= IP_ID_BASE {
+                                    let _ = ip.send((id - IP_ID_BASE, result));
+                                } else {
+                                    let _ = events.send(BridgeEvent::Result { id, result });
+                                }
+                            }
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                let _ = events.send(BridgeEvent::Closed(generation));
+                ctx.request_repaint();
+            });
+        }
+        self.bridge_ready = false;
+        self.bridge_started = Instant::now();
+    }
+
+    fn stop_bridge(&mut self) {
+        self.bridge_tx = None;
+        if let Some(mut child) = self.bridge_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.bridge_ready = false;
     }
 
     fn refresh_profiles(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::Profiles, format!("{SB4A} config list"));
+        self.spawn(ctx, Pending::Profiles, bridge_args(&["config", "list"]));
     }
 
     fn refresh_nodes(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::Nodes, format!("{SB4A} nodes"));
+        self.spawn(ctx, Pending::Nodes, bridge_args(&["nodes"]));
     }
 
     fn refresh_subscriptions(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::Subscriptions, format!("{SB4A} sub list"));
+        self.spawn(ctx, Pending::Subscriptions, bridge_args(&["sub", "list"]));
     }
 
     fn refresh_rulesets(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::Rulesets, format!("{SB4A} ruleset status"));
+        self.spawn(ctx, Pending::Rulesets, bridge_args(&["ruleset", "status"]));
     }
 
     fn refresh_exports(&mut self, ctx: &egui::Context) {
-        self.spawn(ctx, Pending::Exports, format!("{SB4A} config exports"));
+        self.spawn(ctx, Pending::Exports, bridge_args(&["config", "exports"]));
     }
 
-    fn refresh_share(&mut self, ctx: &egui::Context, quiet: bool) {
-        self.spawn_with_input(
-            ctx,
-            Pending::ShareStatus,
-            format!("{SB4A} share status"),
-            None,
-            quiet,
-        );
+    fn refresh_share(&mut self, ctx: &egui::Context) {
+        self.spawn(ctx, Pending::ShareStatus, bridge_args(&["share", "status"]));
     }
 
     fn clear_share_error(&mut self) {
@@ -1366,6 +1637,7 @@ impl Sb4aApp {
         self.exports_error = None;
         self.show_import = false;
         self.tab = Tab::Profiles;
+        self.manage_section = ManageSection::Profiles;
         self.refresh_logs_next = true;
         self.refresh_profiles(ctx);
         self.refresh_ip(ctx);
@@ -1373,40 +1645,60 @@ impl Sb4aApp {
     }
 
     fn clear_subs(&mut self) {
-        self.show_subs = false;
         self.show_sub = None;
         self.show_sub_add = false;
         self.subs_error = None;
         self.subs_notice = None;
+        self.sub_action_error = None;
+        self.sub_action_notice = None;
         self.sub_name.clear();
         self.sub_url.clear();
     }
 
     fn clear_nodes(&mut self) {
-        self.show_nodes = false;
         self.show_group = None;
+        self.groups_expanded = false;
+        self.test_after_nodes = false;
+        self.select_prev = None;
         self.nodes.clear();
         self.groups.clear();
         self.delays.clear();
         self.nodes_error = None;
     }
 
+    fn show_toast(&mut self, text: impl Into<String>) {
+        self.toast = Some(text.into());
+        self.toast_at = Instant::now();
+    }
+
+    fn revert_select(&mut self) {
+        if let Some((tag, now)) = self.select_prev.take() {
+            if let Some(group) = self.groups.iter_mut().find(|group| group.tag == tag) {
+                group.now = now;
+            }
+        }
+    }
+
     /// The exit IP lives outside the serialized command slot: the lookup can
     /// take seconds and must never block start/stop. Each request carries a
     /// sequence number so an older answer cannot overwrite a newer one.
     fn refresh_ip(&mut self, ctx: &egui::Context) {
+        if !self.bridge_ready {
+            return;
+        }
         self.ip_seq += 1;
-        let seq = self.ip_seq;
         self.ip_pending = true;
         self.ip_failed = false;
         self.last_ip_refresh = Instant::now();
-        let tx = self.ip_tx.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let result = run_su_with_input(&format!("{SB4A} ip"), None);
-            let _ = tx.send((seq, result));
-            ctx.request_repaint();
+        let request = serde_json::json!({
+            "id": IP_ID_BASE + self.ip_seq,
+            "cmd": "run",
+            "argv": ["ip"],
         });
+        if !self.send_bridge(request) {
+            self.ip_pending = false;
+        }
+        ctx.request_repaint();
     }
 
     fn poll_ip(&mut self) {
@@ -1444,38 +1736,70 @@ impl Sb4aApp {
         self.show_logs
             || self.show_rulesets
             || self.show_import
-            || self.show_nodes
             || self.show_group.is_some()
-            || self.show_subs
             || self.show_sub.is_some()
             || self.show_sub_add
     }
 
+    fn refresh_manage_section(&mut self, ctx: &egui::Context) {
+        match self.manage_section {
+            ManageSection::Profiles => self.refresh_profiles(ctx),
+            ManageSection::Subscriptions => self.refresh_subscriptions(ctx),
+            ManageSection::Nodes => self.refresh_nodes(ctx),
+        }
+    }
+
     fn do_action(&mut self, ctx: &egui::Context, action: UiAction) {
-        // A silent status poll must not swallow a tap: hold the action until
-        // the poll returns, then run it against the fresh state.
-        if self.quiet && self.pending.is_some() {
+        // A background read must never make a tap wait. Abandon it and let
+        // the action take the pipe; the read's late result is dropped by the
+        // command generation. UI-only actions can run alongside the read.
+        if self.quiet && self.pending.is_some() && !action.is_local() {
+            self.pending = None;
+            self.quiet = false;
+        }
+        // A latency batch can take a while. Keep navigation live, but hold
+        // state-changing actions until it returns so the single CLI pipe is
+        // never silently dropped.
+        if self.pending == Some(Pending::Delay)
+            && !matches!(
+                &action,
+                UiAction::Tab(_)
+                    | UiAction::Section(_)
+                    | UiAction::Back
+                    | UiAction::ToggleGroups
+                    | UiAction::OpenGroup(_)
+                    | UiAction::OpenSubDetail(_)
+                    | UiAction::OpenSubAdd
+                    | UiAction::OpenImport
+                    | UiAction::OpenLogs
+                    | UiAction::OpenRulesets
+                    | UiAction::ReadClipboard
+                    | UiAction::ReadSubClipboard
+                    | UiAction::ConfirmRemoveSub
+            )
+        {
             self.queued_action = Some(action);
+            self.show_toast("测速进行中，操作已排队");
             return;
         }
         match action {
             UiAction::RefreshStatus => {
                 self.refresh_logs_next = true;
-                self.refresh_status(ctx);
+                self.request_status();
                 if self.tab == Tab::Dashboard {
                     self.refresh_ip(ctx);
                 }
             }
-            UiAction::RefreshLogs => self.spawn(ctx, Pending::Logs, LOG_CMD.to_owned()),
-            UiAction::Start => self.spawn(ctx, Pending::Start, format!("{SB4A} start")),
-            UiAction::Stop => self.spawn(ctx, Pending::Stop, format!("{SB4A} stop")),
-            UiAction::Restart => self.spawn(ctx, Pending::Restart, format!("{SB4A} restart")),
+            UiAction::RefreshLogs => self.refresh_logs(ctx),
+            UiAction::Start => self.spawn(ctx, Pending::Start, bridge_args(&["start"])),
+            UiAction::Stop => self.spawn(ctx, Pending::Stop, bridge_args(&["stop"])),
+            UiAction::Restart => self.spawn(ctx, Pending::Restart, bridge_args(&["restart"])),
             UiAction::Autostart(on) => {
                 self.autostart = on;
                 self.spawn(
                     ctx,
                     Pending::Autostart(on),
-                    format!("{SB4A} autostart {}", if on { "on" } else { "off" }),
+                    bridge_args(&["autostart", if on { "on" } else { "off" }]),
                 );
             }
             UiAction::Tab(tab) => {
@@ -1489,12 +1813,16 @@ impl Sb4aApp {
                             self.refresh_share_next = true;
                         }
                         Tab::Profiles => {
-                            self.show_nodes = false;
                             self.show_group = None;
                             self.clear_import();
                             self.clear_subs();
                             self.notice = None;
-                            self.refresh_profiles(ctx);
+                            if self.pending.is_none() {
+                                self.refresh_manage_next = false;
+                                self.refresh_manage_section(ctx);
+                            } else {
+                                self.refresh_manage_next = true;
+                            }
                         }
                         Tab::Dashboard => {}
                     }
@@ -1503,7 +1831,6 @@ impl Sb4aApp {
                 self.tab = tab;
                 self.show_logs = false;
                 self.show_rulesets = false;
-                self.show_nodes = false;
                 self.show_group = None;
                 self.clear_import();
                 self.clear_subs();
@@ -1516,77 +1843,77 @@ impl Sb4aApp {
                 if tab == Tab::Profiles {
                     self.profiles_error = None;
                     if self.pending.is_none() {
-                        self.refresh_profiles(ctx);
+                        self.refresh_manage_next = false;
+                        self.refresh_manage_section(ctx);
+                    } else {
+                        self.refresh_manage_next = true;
                     }
+                }
+            }
+            UiAction::Section(section) => {
+                self.tab = Tab::Profiles;
+                self.show_logs = false;
+                self.show_rulesets = false;
+                self.show_group = None;
+                self.clear_import();
+                self.clear_subs();
+                self.notice = None;
+                self.sub_remove_confirm = false;
+                if self.manage_section == section {
+                    if self.pending.is_none() {
+                        self.refresh_manage_next = false;
+                        self.refresh_manage_section(ctx);
+                    } else {
+                        self.refresh_manage_next = true;
+                    }
+                    return;
+                }
+                self.manage_section = section;
+                if self.pending.is_none() {
+                    self.refresh_manage_next = false;
+                    self.refresh_manage_section(ctx);
+                } else {
+                    self.refresh_manage_next = true;
                 }
             }
             UiAction::OpenLogs => {
                 self.tab = Tab::Settings;
                 self.show_logs = true;
                 self.show_rulesets = false;
-                self.show_nodes = false;
                 self.show_group = None;
                 self.clear_import();
                 self.clear_subs();
                 self.notice = None;
                 if self.pending.is_none() {
-                    self.spawn(ctx, Pending::Logs, LOG_CMD.to_owned());
-                }
-            }
-            UiAction::OpenNodes => {
-                self.tab = Tab::Profiles;
-                self.show_logs = false;
-                self.show_rulesets = false;
-                self.clear_import();
-                self.clear_subs();
-                self.show_nodes = true;
-                self.show_group = None;
-                self.notice = None;
-                self.nodes_error = None;
-                if self.pending.is_none() {
-                    self.refresh_nodes(ctx);
+                    self.refresh_logs(ctx);
                 }
             }
             UiAction::OpenGroup(tag) => {
+                self.manage_section = ManageSection::Nodes;
                 self.show_group = Some(tag);
                 self.nodes_error = None;
             }
-            UiAction::OpenSubs => {
-                self.tab = Tab::Profiles;
-                self.show_logs = false;
-                self.show_rulesets = false;
-                self.clear_import();
-                self.show_nodes = false;
-                self.show_group = None;
-                self.show_subs = true;
-                self.show_sub = None;
-                self.show_sub_add = false;
-                self.subs_error = None;
-                self.subs_notice = None;
-                self.notice = None;
-                if self.pending.is_none() {
-                    self.refresh_subscriptions(ctx);
-                }
-            }
-            UiAction::RefreshSubs => {
-                if self.pending.is_none() {
-                    self.subs_error = None;
-                    self.refresh_subscriptions(ctx);
-                }
+            UiAction::ToggleGroups => {
+                self.groups_expanded = !self.groups_expanded;
             }
             UiAction::OpenSubDetail(name) => {
+                self.manage_section = ManageSection::Subscriptions;
                 self.show_sub = Some(name);
                 self.show_sub_add = false;
                 self.sub_remove_confirm = false;
                 self.subs_error = None;
+                self.sub_action_error = None;
+                self.sub_action_notice = None;
             }
             UiAction::OpenSubAdd => {
                 self.show_sub_add = true;
                 self.show_sub = None;
-                self.show_subs = true;
+                self.manage_section = ManageSection::Subscriptions;
                 self.sub_name.clear();
                 self.sub_url.clear();
                 self.subs_error = None;
+                self.sub_action_error = None;
+                self.sub_action_notice = None;
             }
             UiAction::ReadSubClipboard => match clipboard_text(&self.android_app) {
                 Ok(text) if text.trim().is_empty() => {
@@ -1613,13 +1940,11 @@ impl Sb4aApp {
                         self.subs_error = Some("订阅链接需以 http:// 或 https:// 开头".to_owned());
                     } else {
                         self.subs_error = None;
-                        let input = serde_json::json!({ "name": name, "url": url })
-                            .to_string()
-                            .into_bytes();
+                        let input = serde_json::json!({ "name": name, "url": url }).to_string();
                         self.spawn_with_input(
                             ctx,
                             Pending::SubAdd,
-                            format!("{SB4A} sub add"),
+                            bridge_args(&["sub", "add"]),
                             Some(input),
                             false,
                         );
@@ -1631,10 +1956,12 @@ impl Sb4aApp {
                     self.sub_remove_confirm = false;
                     self.subs_error = None;
                     self.subs_notice = None;
+                    self.sub_action_error = None;
+                    self.sub_action_notice = None;
                     self.spawn(
                         ctx,
                         Pending::SubUpdate,
-                        format!("{SB4A} sub update {}", shell_quote(&name)),
+                        bridge_args(&["sub", "update", &name]),
                     );
                 }
             }
@@ -1642,33 +1969,41 @@ impl Sb4aApp {
                 if self.pending.is_none() {
                     self.subs_error = None;
                     self.subs_notice = None;
-                    self.spawn(ctx, Pending::SubUpdateAll, format!("{SB4A} sub update"));
+                    self.sub_action_error = None;
+                    self.sub_action_notice = None;
+                    self.spawn(ctx, Pending::SubUpdateAll, bridge_args(&["sub", "update"]));
                 }
             }
-            UiAction::ConfirmRemoveSub(_) => {
+            UiAction::ConfirmRemoveSub => {
                 self.sub_remove_confirm = true;
             }
             UiAction::RemoveSub(name) => {
                 if self.pending.is_none() {
                     self.subs_error = None;
+                    self.sub_action_error = None;
                     self.spawn(
                         ctx,
                         Pending::SubRemove,
-                        format!("{SB4A} sub remove {}", shell_quote(&name)),
+                        bridge_args(&["sub", "remove", &name]),
                     );
                 }
             }
             UiAction::SelectNode { group, tag } => {
                 if self.pending.is_none() && !group.is_empty() && !tag.is_empty() {
                     self.nodes_error = None;
-                    let input = serde_json::json!({ "group": group, "tag": tag })
-                        .to_string()
-                        .into_bytes();
+                    self.select_prev = self
+                        .groups
+                        .iter()
+                        .find(|item| item.tag == group)
+                        .map(|item| (item.tag.clone(), item.now.clone()));
+                    if let Some(item) = self.groups.iter_mut().find(|item| item.tag == group) {
+                        item.now = tag.clone();
+                    }
                     self.spawn_with_input(
                         ctx,
                         Pending::Select,
-                        format!("{SB4A} node select"),
-                        Some(input),
+                        bridge_args(&["node", "select", group.as_str(), tag.as_str()]),
+                        None,
                         false,
                     );
                 }
@@ -1676,7 +2011,15 @@ impl Sb4aApp {
             UiAction::RefreshNodes => {
                 if self.pending.is_none() {
                     self.nodes_error = None;
+                    self.test_after_nodes = true;
                     self.refresh_nodes(ctx);
+                }
+            }
+            UiAction::TestNodes => {
+                if self.pending.is_none() && !self.nodes.is_empty() {
+                    self.delays.clear();
+                    self.nodes_error = None;
+                    self.spawn(ctx, Pending::Delay, bridge_args(&["delay"]));
                 }
             }
             UiAction::UseProfile(revision) => {
@@ -1689,15 +2032,15 @@ impl Sb4aApp {
                     self.spawn(
                         ctx,
                         Pending::SwitchProfile,
-                        format!("{SB4A} config use {revision}"),
+                        bridge_args(&["config", "use", &revision]),
                     );
                 }
             }
             UiAction::OpenImport => {
                 self.tab = Tab::Profiles;
+                self.manage_section = ManageSection::Profiles;
                 self.show_logs = false;
                 self.show_rulesets = false;
-                self.show_nodes = false;
                 self.show_group = None;
                 self.clear_subs();
                 self.show_import = true;
@@ -1710,11 +2053,11 @@ impl Sb4aApp {
                 if self.pending.is_none() && name.ends_with(".json") {
                     self.exports_error = None;
                     self.notice = None;
-                    let input = serde_json::json!({ "name": name }).to_string().into_bytes();
+                    let input = serde_json::json!({ "name": name }).to_string();
                     self.spawn_with_input(
                         ctx,
                         Pending::ImportFile,
-                        format!("{SB4A} config import --file"),
+                        bridge_args(&["config", "import", "--file"]),
                         Some(input),
                         false,
                     );
@@ -1723,7 +2066,11 @@ impl Sb4aApp {
             UiAction::ExportConfig => {
                 if self.pending.is_none() {
                     self.notice = None;
-                    self.spawn(ctx, Pending::Export, format!("{SB4A} config export --save"));
+                    self.spawn(
+                        ctx,
+                        Pending::Export,
+                        bridge_args(&["config", "export", "--save"]),
+                    );
                 }
             }
             UiAction::RefreshSettings => {
@@ -1731,7 +2078,7 @@ impl Sb4aApp {
                     self.clear_share_error();
                     self.share_notice = None;
                     self.refresh_share_next = true;
-                    self.refresh_status(ctx);
+                    self.request_status();
                 }
             }
             UiAction::SetShare(enabled) => {
@@ -1741,7 +2088,7 @@ impl Sb4aApp {
                     self.spawn(
                         ctx,
                         Pending::Share(enabled),
-                        format!("{SB4A} share {}", if enabled { "on" } else { "off" }),
+                        bridge_args(&["share", if enabled { "on" } else { "off" }]),
                     );
                 }
             }
@@ -1749,18 +2096,22 @@ impl Sb4aApp {
                 if self.pending.is_none() {
                     self.clear_share_error();
                     self.share_notice = None;
-                    self.spawn(ctx, Pending::ShareRefresh, format!("{SB4A} share refresh"));
+                    self.spawn(
+                        ctx,
+                        Pending::ShareRefresh,
+                        bridge_args(&["share", "refresh"]),
+                    );
                 }
             }
             UiAction::ImportConfig => {
                 if self.pending.is_none() && !self.import_text.is_empty() {
                     self.import_error = None;
                     self.notice = None;
-                    let input = self.import_text.as_bytes().to_vec();
+                    let input = self.import_text.clone();
                     self.spawn_with_input(
                         ctx,
                         Pending::Import,
-                        format!("{SB4A} config import"),
+                        bridge_args(&["config", "import"]),
                         Some(input),
                         false,
                     );
@@ -1788,27 +2139,25 @@ impl Sb4aApp {
                     self.notice = None;
                     self.rulesets_error = None;
                     self.rulesets_notice = None;
-                    self.spawn(ctx, Pending::Ruleset, format!("{SB4A} ruleset update"));
+                    self.spawn(ctx, Pending::Ruleset, bridge_args(&["ruleset", "update"]));
                 }
             }
             UiAction::Back => {
                 if self.show_sub_add {
                     self.show_sub_add = false;
                     self.subs_error = None;
+                    self.sub_action_error = None;
+                    self.sub_action_notice = None;
                 } else if self.show_sub.is_some() {
                     self.show_sub = None;
                     self.sub_remove_confirm = false;
                     self.subs_error = None;
-                } else if self.show_subs {
-                    self.show_subs = false;
-                    self.subs_error = None;
-                    self.subs_notice = None;
+                    self.sub_action_error = None;
+                    self.sub_action_notice = None;
                 } else if self.show_group.is_some() {
                     self.show_group = None;
                 } else if self.show_import {
                     self.clear_import();
-                } else if self.show_nodes {
-                    self.show_nodes = false;
                 } else if self.show_rulesets {
                     self.show_rulesets = false;
                 } else {
@@ -1844,20 +2193,20 @@ impl App for Sb4aApp {
         if !self.started {
             self.started = true;
             self.refresh_logs_next = true;
-            self.refresh_status(ui.ctx());
+            self.request_status();
             self.refresh_ip(ui.ctx());
         }
-        if self.pending.is_none() && self.last_refresh.elapsed() >= REFRESH_EVERY {
-            self.last_refresh = Instant::now();
-            self.spawn_with_input(ui.ctx(), Pending::Status, STATUS_CMD.to_owned(), None, true);
-        }
-        if self.tab == Tab::Settings
+        if self.bridge_ready
+            && self.tab == Tab::Settings
             && self.pending.is_none()
             && self.last_share_refresh.elapsed() >= SHARE_REFRESH_EVERY
         {
-            self.refresh_share(ui.ctx(), true);
+            self.refresh_share(ui.ctx());
         }
-        if !self.ip_pending && self.last_ip_refresh.elapsed() >= IP_REFRESH_EVERY {
+        if self.bridge_ready
+            && !self.ip_pending
+            && self.last_ip_refresh.elapsed() >= IP_REFRESH_EVERY
+        {
             self.refresh_ip(ui.ctx());
         }
         if self.pending.is_some() && !self.quiet {
@@ -1868,6 +2217,13 @@ impl App for Sb4aApp {
 
         let p = Palette::for_theme(ui.ctx().theme());
         let busy_flag = self.pending.is_some() && !self.quiet;
+        // Show the chip/subline for the command that is running, not the last
+        // polled phase.
+        let phase_override = match self.pending {
+            Some(Pending::Start | Pending::Restart) => Some("starting"),
+            Some(Pending::Stop) => Some("stopping"),
+            _ => None,
+        };
         let status = self.status.clone();
         let core_mem = self.core_mem;
         let speeds = self.speeds.clone();
@@ -1875,40 +2231,49 @@ impl App for Sb4aApp {
         let logs = self.logs.clone();
         let autostart = self.autostart;
         let tab = self.tab;
+        let manage_section = self.manage_section;
         let show_logs = self.show_logs;
         let show_rulesets = self.show_rulesets;
         let show_import = self.show_import;
-        let show_nodes = self.show_nodes;
         let profiles = self.profiles.clone();
         let profiles_error = self.profiles_error.clone();
-        let loading_profiles = self.pending == Some(Pending::Profiles);
+        // A section chosen while a command runs has a refresh queued; show
+        // its empty state as loading until that refresh lands.
+        let deferred_section = self.refresh_manage_next.then_some(self.manage_section);
+        let loading_profiles = self.pending == Some(Pending::Profiles)
+            || deferred_section == Some(ManageSection::Profiles);
         let nodes = self.nodes.clone();
         let groups = self.groups.clone();
         let delays = self.delays.clone();
         let nodes_error = self.nodes_error.clone();
-        let loading_nodes = self.pending == Some(Pending::Nodes);
+        let groups_expanded = self.groups_expanded;
+        let loading_nodes =
+            self.pending == Some(Pending::Nodes) || deferred_section == Some(ManageSection::Nodes);
         let testing_nodes = self.pending == Some(Pending::Delay);
+        let controls_enabled = !busy_flag || testing_nodes;
         let show_group = self.show_group.clone();
         let share = self.share.clone();
         let share_error = self.share_error.clone();
         let share_notice = self.share_notice.clone();
-        let loading_share = self.pending == Some(Pending::ShareStatus) && !self.quiet;
+        let loading_share = self.refresh_share_next || self.pending == Some(Pending::ShareStatus);
         let toggling_share = matches!(self.pending, Some(Pending::Share(_)));
         let refreshing_share = self.pending == Some(Pending::ShareRefresh);
         let rulesets = self.rulesets.clone();
         let rulesets_error = self.rulesets_error.clone();
         let rulesets_notice = self.rulesets_notice.clone();
         let loading_rulesets = self.pending == Some(Pending::Rulesets);
-        let show_subs = self.show_subs;
         let show_sub = self.show_sub.clone();
         let show_sub_add = self.show_sub_add;
         let subscriptions = self.subscriptions.clone();
         let subs_error = self.subs_error.clone();
         let subs_notice = self.subs_notice.clone();
+        let sub_action_error = self.sub_action_error.clone();
+        let sub_action_notice = self.sub_action_notice.clone();
         let mut sub_name = self.sub_name.clone();
         let mut sub_url = self.sub_url.clone();
         let sub_remove_confirm = self.sub_remove_confirm;
-        let loading_subs = self.pending == Some(Pending::Subscriptions);
+        let loading_subs = self.pending == Some(Pending::Subscriptions)
+            || deferred_section == Some(ManageSection::Subscriptions);
         let updating_subs = matches!(
             self.pending,
             Some(Pending::SubUpdate) | Some(Pending::SubUpdateAll)
@@ -1940,12 +2305,12 @@ impl App for Sb4aApp {
         let right_extra = self.right_extra;
         let mut action: Option<UiAction> = None;
 
-        egui::Panel::bottom("dock")
+        egui::Panel::bottom("navigation")
             .show_separator_line(false)
-            .exact_size(DOCK_HEIGHT + DOCK_TOP + DOCK_BOTTOM + safe_bottom)
-            .frame(egui::Frame::NONE.fill(p.page))
+            .exact_size(NAV_HEIGHT + safe_bottom)
+            .frame(egui::Frame::NONE.fill(p.card))
             .show(ui, |ui| {
-                nav_dock(
+                navigation_bar(
                     ui,
                     &p,
                     tab,
@@ -1973,16 +2338,14 @@ impl App for Sb4aApp {
                             ui,
                             &p,
                             tab,
+                            manage_section,
                             show_logs,
                             show_rulesets,
                             show_import,
-                            show_nodes,
-                            show_subs,
                             show_sub.is_some(),
                             show_sub_add,
                             show_group.is_some(),
-                            !busy_flag,
-                            !profiles.is_empty(),
+                            controls_enabled,
                             &mut action,
                         );
                         ui.add_space(4.0);
@@ -2002,9 +2365,10 @@ impl App for Sb4aApp {
                                             ui,
                                             &p,
                                             status.as_ref(),
+                                            phase_override,
                                             core_mem,
                                             error.as_deref(),
-                                            busy_flag,
+                                            !controls_enabled,
                                             &mut action,
                                         );
                                         ui.add_space(14.0);
@@ -2014,8 +2378,8 @@ impl App for Sb4aApp {
                                             status.as_ref().and_then(|s| s.stats.as_ref()),
                                             &speeds,
                                         );
-                                        ui.add_space(14.0);
-                                        ip_row(
+                                        ui.add_space(16.0);
+                                        dashboard_list(
                                             ui,
                                             &p,
                                             ip.as_ref(),
@@ -2024,9 +2388,9 @@ impl App for Sb4aApp {
                                             status
                                                 .as_ref()
                                                 .map_or("", |state| state.phase.as_str()),
+                                            controls_enabled,
+                                            &mut action,
                                         );
-                                        ui.add_space(14.0);
-                                        restart_card(ui, &p, !busy_flag, &mut action);
                                         ui.add_space(24.0);
                                     });
                             }
@@ -2036,7 +2400,9 @@ impl App for Sb4aApp {
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
                                             ui.add_space(10.0);
-                                            if let Some(err) = &subs_error {
+                                            if let Some(err) =
+                                                sub_action_error.as_ref().or(subs_error.as_ref())
+                                            {
                                                 error_banner(ui, &p, err);
                                                 ui.add_space(14.0);
                                             }
@@ -2045,7 +2411,7 @@ impl App for Sb4aApp {
                                                 &p,
                                                 &mut sub_name,
                                                 &mut sub_url,
-                                                !busy_flag,
+                                                controls_enabled,
                                                 &mut action,
                                             );
                                             ui.add_space(24.0);
@@ -2055,8 +2421,14 @@ impl App for Sb4aApp {
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
                                             ui.add_space(10.0);
-                                            if let Some(err) = &subs_error {
+                                            if let Some(err) =
+                                                sub_action_error.as_ref().or(subs_error.as_ref())
+                                            {
                                                 error_banner(ui, &p, err);
+                                                ui.add_space(14.0);
+                                            } else if let Some(notice) = sub_action_notice.as_ref()
+                                            {
+                                                success_banner(ui, &p, notice);
                                                 ui.add_space(14.0);
                                             }
                                             subscription_detail_page(
@@ -2064,31 +2436,8 @@ impl App for Sb4aApp {
                                                 &p,
                                                 sub,
                                                 sub_remove_confirm,
-                                                !busy_flag,
+                                                controls_enabled,
                                                 updating_subs,
-                                                &mut action,
-                                            );
-                                            ui.add_space(24.0);
-                                        });
-                                } else if show_subs {
-                                    egui::ScrollArea::vertical()
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            ui.add_space(10.0);
-                                            if let Some(err) = &subs_error {
-                                                error_banner(ui, &p, err);
-                                                ui.add_space(14.0);
-                                            } else if let Some(notice) = &subs_notice {
-                                                success_banner(ui, &p, notice);
-                                                ui.add_space(14.0);
-                                            }
-                                            subscriptions_page(
-                                                ui,
-                                                &p,
-                                                &subscriptions,
-                                                loading_subs,
-                                                updating_subs,
-                                                !busy_flag,
                                                 &mut action,
                                             );
                                             ui.add_space(24.0);
@@ -2103,7 +2452,7 @@ impl App for Sb4aApp {
                                                 &p,
                                                 import_len,
                                                 import_error.as_deref(),
-                                                !busy_flag,
+                                                controls_enabled,
                                                 importing,
                                                 &mut action,
                                             );
@@ -2113,7 +2462,7 @@ impl App for Sb4aApp {
                                                 &export_files,
                                                 exports_error.as_deref(),
                                                 loading_exports,
-                                                !busy_flag,
+                                                controls_enabled,
                                                 &mut action,
                                             );
                                             ui.add_space(24.0);
@@ -2127,32 +2476,67 @@ impl App for Sb4aApp {
                                         &delays,
                                         nodes_error.as_deref(),
                                         testing_nodes,
-                                        !busy_flag,
-                                        &mut action,
-                                    );
-                                } else if show_nodes {
-                                    nodes_page(
-                                        ui,
-                                        &p,
-                                        &nodes,
-                                        &groups,
-                                        &delays,
-                                        nodes_error.as_deref(),
-                                        loading_nodes,
-                                        testing_nodes,
+                                        controls_enabled,
                                         &mut action,
                                     );
                                 } else {
-                                    profiles_page(
-                                        ui,
-                                        &p,
-                                        &profiles,
-                                        profiles_error.as_deref(),
-                                        loading_profiles,
-                                        notice.as_deref(),
-                                        !busy_flag,
-                                        &mut action,
-                                    );
+                                    manage_segments(ui, &p, manage_section, true, &mut action);
+                                    ui.add_space(10.0);
+                                    match manage_section {
+                                        ManageSection::Profiles => profiles_page(
+                                            ui,
+                                            &p,
+                                            &profiles,
+                                            profiles_error.as_deref(),
+                                            loading_profiles,
+                                            notice.as_deref(),
+                                            controls_enabled,
+                                            &mut action,
+                                        ),
+                                        ManageSection::Subscriptions => {
+                                            egui::ScrollArea::vertical()
+                                                .auto_shrink([false, false])
+                                                .show(ui, |ui| {
+                                                    ui.add_space(6.0);
+                                                    if let Some(err) = subs_error
+                                                        .as_ref()
+                                                        .or(sub_action_error.as_ref())
+                                                    {
+                                                        error_banner(ui, &p, err);
+                                                        ui.add_space(12.0);
+                                                    } else if let Some(notice) = subs_notice
+                                                        .as_ref()
+                                                        .or(sub_action_notice.as_ref())
+                                                    {
+                                                        success_banner(ui, &p, notice);
+                                                        ui.add_space(12.0);
+                                                    }
+                                                    subscriptions_page(
+                                                        ui,
+                                                        &p,
+                                                        &subscriptions,
+                                                        loading_subs,
+                                                        updating_subs,
+                                                        controls_enabled,
+                                                        &mut action,
+                                                    );
+                                                    ui.add_space(24.0);
+                                                });
+                                        }
+                                        ManageSection::Nodes => nodes_page(
+                                            ui,
+                                            &p,
+                                            &nodes,
+                                            &groups,
+                                            &delays,
+                                            nodes_error.as_deref(),
+                                            loading_nodes,
+                                            testing_nodes,
+                                            groups_expanded,
+                                            controls_enabled,
+                                            &mut action,
+                                        ),
+                                    }
                                 }
                             }
                             Tab::Settings => {
@@ -2174,7 +2558,7 @@ impl App for Sb4aApp {
                                                 &rulesets,
                                                 loading_rulesets,
                                                 updating_rulesets,
-                                                !busy_flag,
+                                                controls_enabled,
                                                 &mut action,
                                             );
                                             ui.add_space(24.0);
@@ -2186,77 +2570,29 @@ impl App for Sb4aApp {
                                     }
                                     log_card(ui, &p, logs.as_str(), error.as_deref());
                                 } else {
-                                    egui::ScrollArea::vertical()
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            let banner_error =
-                                                share_error.as_deref().or(error.as_deref());
-                                            let banner_notice =
-                                                share_notice.as_deref().or(notice.as_deref());
-                                            if let Some(err) = banner_error {
-                                                error_banner(ui, &p, err);
-                                                ui.add_space(14.0);
-                                            } else if let Some(notice) = banner_notice {
-                                                success_banner(ui, &p, notice);
-                                                ui.add_space(14.0);
-                                            } else {
-                                                ui.add_space(10.0);
-                                            }
-                                            autostart_card(
-                                                ui,
-                                                &p,
-                                                autostart,
-                                                !busy_flag,
-                                                &mut action,
-                                            );
-                                            ui.add_space(14.0);
-                                            let share_on =
-                                                share.as_ref().is_some_and(|share| share.enabled);
-                                            let core_running = status
-                                                .as_ref()
-                                                .is_some_and(|state| state.phase == "connected");
-                                            share_card(
-                                                ui,
-                                                &p,
-                                                share.as_ref(),
-                                                loading_share,
-                                                toggling_share,
-                                                core_running,
-                                                !busy_flag,
-                                                &mut action,
-                                            );
-                                            if share_on
-                                                && core_running
-                                                && share
-                                                    .as_ref()
-                                                    .is_some_and(|share| share.refresh)
-                                            {
-                                                ui.add_space(8.0);
-                                                if full_button(
-                                                    ui,
-                                                    &p,
-                                                    if refreshing_share {
-                                                        "正在重新应用…"
-                                                    } else {
-                                                        "重新应用共享规则"
-                                                    },
-                                                    false,
-                                                    !busy_flag,
-                                                    "share-refresh",
-                                                )
-                                                .clicked()
-                                                {
-                                                    action = Some(UiAction::RefreshShareRouting);
-                                                }
-                                            }
-                                            ui.add_space(14.0);
-                                            rulesets_row(ui, &p, !busy_flag, &mut action);
-                                            ui.add_space(14.0);
-                                            logs_row(ui, &p, !busy_flag, &mut action);
-                                            ui.add_space(14.0);
-                                            about_card(ui, &p);
-                                            ui.add_space(24.0);
-                                        });
+                                    let share_on =
+                                        share.as_ref().is_some_and(|share| share.enabled);
+                                    let core_running = status
+                                        .as_ref()
+                                        .is_some_and(|state| state.phase == "connected");
+                                    let banner_error = share_error.as_deref().or(error.as_deref());
+                                    let banner_notice =
+                                        share_notice.as_deref().or(notice.as_deref());
+                                    settings_page(
+                                        ui,
+                                        &p,
+                                        autostart,
+                                        share.as_ref(),
+                                        loading_share,
+                                        toggling_share,
+                                        refreshing_share,
+                                        core_running,
+                                        share_on,
+                                        banner_error,
+                                        banner_notice,
+                                        controls_enabled,
+                                        &mut action,
+                                    );
                                 }
                             }
                         }
@@ -2272,12 +2608,35 @@ impl App for Sb4aApp {
         if let Some(action) = action {
             self.do_action(ui.ctx(), action);
         }
+
+        if self.toast.is_some() {
+            if self.toast_at.elapsed() >= Duration::from_millis(2200) {
+                self.toast = None;
+            } else {
+                let text = self.toast.as_deref().unwrap_or_default();
+                egui::Area::new(egui::Id::unique("sb4a-toast"))
+                    .interactable(false)
+                    .anchor(
+                        egui::Align2::CENTER_BOTTOM,
+                        egui::vec2(0.0, -(NAV_HEIGHT + safe_bottom + 16.0)),
+                    )
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::NONE
+                            .fill(p.on_page)
+                            .corner_radius(egui::CornerRadius::same(12))
+                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(text).size(13.0).color(p.page));
+                            });
+                    });
+                ui.ctx().request_repaint_after(Duration::from_millis(150));
+            }
+        }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pending {
-    Status,
     Logs,
     Profiles,
     Nodes,
@@ -2304,6 +2663,23 @@ enum Pending {
     Autostart(bool),
 }
 
+impl Pending {
+    /// Pure reads update data; they must never dim the page, block the app
+    /// bar, or make a tap wait.
+    fn is_read(&self) -> bool {
+        matches!(
+            self,
+            Pending::Logs
+                | Pending::Profiles
+                | Pending::Nodes
+                | Pending::Subscriptions
+                | Pending::Exports
+                | Pending::ShareStatus
+                | Pending::Rulesets
+        )
+    }
+}
+
 enum UiAction {
     RefreshStatus,
     RefreshLogs,
@@ -2312,24 +2688,24 @@ enum UiAction {
     Restart,
     Autostart(bool),
     Tab(Tab),
+    Section(ManageSection),
     OpenLogs,
-    OpenNodes,
     RefreshNodes,
     OpenGroup(String),
+    ToggleGroups,
+    TestNodes,
     SelectNode { group: String, tag: String },
     UseProfile(String),
     OpenImport,
     OpenRulesets,
     RefreshRulesets,
-    OpenSubs,
-    RefreshSubs,
     OpenSubDetail(String),
     OpenSubAdd,
     ReadSubClipboard,
     AddSub,
     UpdateSub(String),
     UpdateAllSubs,
-    ConfirmRemoveSub(String),
+    ConfirmRemoveSub,
     RemoveSub(String),
     ReadClipboard,
     ImportConfig,
@@ -2342,18 +2718,21 @@ enum UiAction {
     Back,
 }
 
-fn soft_shadow(painter: &egui::Painter, rect: egui::Rect, radius: u8, p: &Palette) {
-    let base = if p.dark { 9.0 } else { 3.5 };
-    for i in (0..12).rev() {
-        let t = i as f32 / 11.0;
-        let grow = 1.0 + i as f32 * 1.25;
-        let alpha = (base * (1.0 - t).powi(2) * 1.8).max(0.4) as u8;
-        let r = rect.translate(egui::vec2(0.0, 5.0)).expand(grow);
-        painter.rect_filled(
-            r,
-            egui::CornerRadius::same((radius as f32 + grow) as u8),
-            egui::Color32::from_black_alpha(alpha),
-        );
+impl UiAction {
+    /// UI-only actions that need no CLI pipe and can run while a read is in
+    /// flight without disturbing it.
+    fn is_local(&self) -> bool {
+        matches!(
+            self,
+            UiAction::Back
+                | UiAction::ToggleGroups
+                | UiAction::OpenGroup(_)
+                | UiAction::OpenSubDetail(_)
+                | UiAction::OpenSubAdd
+                | UiAction::ConfirmRemoveSub
+                | UiAction::ReadClipboard
+                | UiAction::ReadSubClipboard
+        )
     }
 }
 
@@ -2362,54 +2741,172 @@ fn card(ui: &mut egui::Ui, p: &Palette, height: f32) -> egui::Rect {
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
-    soft_shadow(ui.painter(), rect, RADIUS, p);
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(RADIUS), p.card);
     rect
 }
 
-fn dodecagon(painter: &egui::Painter, center: egui::Pos2, radius: f32, fill: egui::Color32) {
-    let points: Vec<egui::Pos2> = (0..12)
-        .map(|i| {
-            let angle = i as f32 * std::f32::consts::TAU / 12.0 + 0.26;
-            center + egui::vec2(radius * angle.cos(), radius * angle.sin())
-        })
-        .collect();
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        fill,
-        egui::Stroke::NONE,
-    ));
+fn list_surface(ui: &mut egui::Ui, p: &Palette, rows: usize, row_height: f32) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), rows as f32 * row_height),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(GROUP_RADIUS), p.card);
+    rect
+}
+
+fn list_row_rect(rect: egui::Rect, index: usize, row_height: f32) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.top() + index as f32 * row_height),
+        egui::vec2(rect.width(), row_height),
+    )
+}
+
+fn row_corner(index: usize, rows: usize) -> egui::CornerRadius {
+    let radius = GROUP_RADIUS as u8;
+    egui::CornerRadius {
+        nw: if index == 0 { radius } else { 0 },
+        ne: if index == 0 { radius } else { 0 },
+        sw: if index + 1 == rows { radius } else { 0 },
+        se: if index + 1 == rows { radius } else { 0 },
+    }
+}
+
+fn row_divider(ui: &egui::Ui, p: &Palette, rect: egui::Rect, index: usize, row_height: f32) {
+    if index == 0 {
+        return;
+    }
+    let y = rect.top() + index as f32 * row_height;
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left() + 16.0, y),
+            egui::pos2(rect.right() - 16.0, y),
+        ],
+        egui::Stroke::new(1.0, p.outline_variant),
+    );
+}
+
+fn row_press(
+    ui: &egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
+    response: &egui::Response,
+) {
+    if response.is_pointer_button_down_on() || response.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            row_corner(index, rows),
+            with_alpha(p.on_page, if p.dark { 6 } else { 5 }),
+        );
+    }
+}
+
+fn section_header(ui: &mut egui::Ui, p: &Palette, title: &str) {
+    section_header_note(ui, p, title, "");
+}
+
+fn section_header_note(ui: &mut egui::Ui, p: &Palette, title: &str, note: &str) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
+    text_semibold(
+        ui.painter(),
+        egui::pos2(rect.left() + 4.0, rect.center().y),
+        title,
+        egui::FontId::proportional(14.0),
+        p.on_page_variant,
+        egui::Align2::LEFT_CENTER,
+    );
+    if !note.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.right() - 4.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            note,
+            egui::FontId::proportional(12.0),
+            p.on_page_variant,
+        );
+    }
+}
+
+/// A section header whose trailing 显示全部 / 收起 control expands the section
+/// in place. The control never moves, so expanding cannot teleport the row
+/// the operator just tapped.
+fn section_header_toggle(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    title: &str,
+    expanded: bool,
+    action: &mut Option<UiAction>,
+) {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
+    text_semibold(
+        ui.painter(),
+        egui::pos2(rect.left() + 4.0, rect.center().y),
+        title,
+        egui::FontId::proportional(14.0),
+        p.on_page_variant,
+        egui::Align2::LEFT_CENTER,
+    );
+    let label = if expanded { "收起" } else { "显示全部" };
+    let color = if response.is_pointer_button_down_on() {
+        mix(p.primary, p.on_page, 0.18)
+    } else {
+        p.primary
+    };
+    let font = egui::FontId::proportional(13.0);
+    let label_width = text_width(ui, label, font.clone());
+    let chevron_x = rect.right() - 10.0;
+    text_semibold(
+        ui.painter(),
+        egui::pos2(chevron_x - 10.0 - label_width, rect.center().y),
+        label,
+        font,
+        color,
+        egui::Align2::LEFT_CENTER,
+    );
+    draw_chevron_vertical(
+        ui.painter(),
+        egui::pos2(chevron_x, rect.center().y),
+        expanded,
+        color,
+    );
+    if response.clicked() {
+        *action = Some(UiAction::ToggleGroups);
+    }
+    response.on_hover_text(if expanded {
+        "收起代理组"
+    } else {
+        "显示全部代理组"
+    });
 }
 
 fn app_bar(
     ui: &mut egui::Ui,
     p: &Palette,
     tab: Tab,
+    manage_section: ManageSection,
     show_logs: bool,
     show_rulesets: bool,
     show_import: bool,
-    show_nodes: bool,
-    show_subs: bool,
     show_sub_detail: bool,
     show_sub_add: bool,
     show_group: bool,
     enabled: bool,
-    has_profiles: bool,
     action: &mut Option<UiAction>,
 ) {
+    let subpage =
+        show_logs || show_rulesets || show_import || show_group || show_sub_detail || show_sub_add;
     let title = if show_sub_add {
         "添加订阅"
     } else if show_sub_detail {
         "订阅详情"
-    } else if show_subs {
-        "订阅"
     } else if show_import {
         "导入配置"
     } else if show_group {
         "代理组"
-    } else if show_nodes {
-        "节点延迟"
     } else if show_rulesets {
         "规则集"
     } else if show_logs {
@@ -2418,23 +2915,14 @@ fn app_bar(
         tab.title()
     };
     ui.horizontal(|ui| {
-        ui.set_height(48.0);
-        if (show_logs
-            || show_rulesets
-            || show_import
-            || show_nodes
-            || show_group
-            || show_subs
-            || show_sub_detail
-            || show_sub_add)
-            && back_button(ui, p, enabled).clicked()
-        {
+        ui.set_height(64.0);
+        if subpage && back_button(ui, p).clicked() {
             *action = Some(UiAction::Back);
         }
-        let title_font = egui::FontId::proportional(27.0);
+        let title_font = egui::FontId::proportional(22.0);
         let title_width = text_width(ui, title, title_font.clone()).max(1.0);
         let (title_rect, _) =
-            ui.allocate_exact_size(egui::vec2(title_width, 48.0), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(title_width, 64.0), egui::Sense::hover());
         text_semibold(
             ui.painter(),
             egui::pos2(title_rect.left(), title_rect.center().y),
@@ -2444,180 +2932,63 @@ fn app_bar(
             egui::Align2::LEFT_CENTER,
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !show_import && !show_group && !show_sub_detail && !show_sub_add {
-                if show_subs {
-                    if add_button(ui, p, enabled, "添加订阅").clicked() {
-                        *action = Some(UiAction::OpenSubAdd);
-                    }
-                } else if show_nodes {
-                    if refresh_button(ui, p, enabled).clicked() {
-                        *action = Some(UiAction::RefreshNodes);
-                    }
-                } else if show_rulesets {
-                    if refresh_button(ui, p, enabled).clicked() {
-                        *action = Some(UiAction::RefreshRulesets);
-                    }
-                } else if tab == Tab::Profiles {
-                    profiles_menu(ui, p, enabled, has_profiles, action);
-                } else if refresh_button(ui, p, enabled).clicked() {
-                    *action = Some(if show_logs {
-                        UiAction::RefreshLogs
-                    } else if tab == Tab::Settings {
-                        UiAction::RefreshSettings
-                    } else {
-                        UiAction::RefreshStatus
-                    });
+            if show_import || show_group || show_sub_detail || show_sub_add {
+                return;
+            }
+            if show_logs {
+                if refresh_button(ui, p, enabled).clicked() {
+                    *action = Some(UiAction::RefreshLogs);
                 }
+            } else if show_rulesets {
+                if refresh_button(ui, p, enabled).clicked() {
+                    *action = Some(UiAction::RefreshRulesets);
+                }
+            } else if tab == Tab::Profiles {
+                match manage_section {
+                    ManageSection::Subscriptions => {
+                        if add_button(ui, p, enabled, "添加订阅").clicked() {
+                            *action = Some(UiAction::OpenSubAdd);
+                        }
+                    }
+                    ManageSection::Nodes => {
+                        if refresh_button(ui, p, enabled).clicked() {
+                            *action = Some(UiAction::RefreshNodes);
+                        }
+                    }
+                    ManageSection::Profiles => {}
+                }
+            } else if refresh_button(ui, p, enabled).clicked() {
+                *action = Some(if tab == Tab::Settings {
+                    UiAction::RefreshSettings
+                } else {
+                    UiAction::RefreshStatus
+                });
             }
         });
     });
 }
 
-fn profiles_menu(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    enabled: bool,
-    has_profiles: bool,
-    action: &mut Option<UiAction>,
-) {
-    let response = app_bar_button(ui, p, enabled, "更多操作", draw_more);
-    egui::containers::Popup::menu(&response)
-        .align(egui::RectAlign::BOTTOM_END)
-        .gap(8.0)
-        .frame(
-            egui::Frame::popup(ui.style())
-                .fill(p.card)
-                .corner_radius(egui::CornerRadius::same(22))
-                .inner_margin(egui::Margin::same(6)),
-        )
-        .show(|ui| {
-            ui.set_width(208.0);
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
-            menu_item(
-                ui,
-                p,
-                "导入配置",
-                draw_import_glyph,
-                UiAction::OpenImport,
-                action,
-            );
-            menu_item(
-                ui,
-                p,
-                "订阅",
-                draw_link_glyph,
-                UiAction::OpenSubs,
-                action,
-            );
-            menu_item(
-                ui,
-                p,
-                "节点延迟",
-                draw_latency_glyph,
-                UiAction::OpenNodes,
-                action,
-            );
-            menu_item_enabled(
-                ui,
-                p,
-                has_profiles,
-                "导出配置",
-                draw_export_glyph,
-                UiAction::ExportConfig,
-                action,
-            );
-            if has_profiles {
-                let (hint, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 22.0),
-                    egui::Sense::hover(),
-                );
-                ui.painter().text(
-                    egui::pos2(hint.left() + 12.0, hint.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    "导出文件含节点密码",
-                    egui::FontId::proportional(11.0),
-                    p.on_page_variant,
-                );
-            }
-        });
-}
-
-fn menu_item(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    label: &str,
-    glyph: fn(&egui::Painter, egui::Rect, egui::Color32),
-    on_click: UiAction,
-    action: &mut Option<UiAction>,
-) {
-    menu_item_enabled(ui, p, true, label, glyph, on_click, action);
-}
-
-fn menu_item_enabled(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    enabled: bool,
-    label: &str,
-    glyph: fn(&egui::Painter, egui::Rect, egui::Color32),
-    on_click: UiAction,
-    action: &mut Option<UiAction>,
-) {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 48.0),
-        if enabled {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        },
-    );
-    if enabled && response.hovered() {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(16), p.tone2);
+fn back_button(ui: &mut egui::Ui, p: &Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+    if response.hovered() || response.is_pointer_button_down_on() {
+        ui.painter().circle_filled(
+            rect.center(),
+            20.0,
+            with_alpha(
+                p.on_page,
+                if response.is_pointer_button_down_on() {
+                    14
+                } else {
+                    8
+                },
+            ),
+        );
     }
-    let ink = if enabled {
-        p.on_page
-    } else {
-        p.on_page.gamma_multiply(0.38)
-    };
-    glyph(
-        ui.painter(),
-        egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 24.0, rect.center().y),
-            egui::vec2(20.0, 20.0),
-        ),
-        ink,
-    );
-    text_semibold(
-        ui.painter(),
-        egui::pos2(rect.left() + 46.0, rect.center().y),
-        label,
-        egui::FontId::proportional(15.0),
-        ink,
-        egui::Align2::LEFT_CENTER,
-    );
-    if enabled && response.clicked() {
-        *action = Some(on_click);
-        egui::containers::Popup::close_all(ui.ctx());
-    }
-}
-
-fn back_button(ui: &mut egui::Ui, p: &Palette, enabled: bool) -> egui::Response {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), sense);
-    ui.painter().circle_filled(rect.center(), 20.0, p.tone2);
-    let color = if enabled {
-        p.on_page_variant
-    } else {
-        p.on_page_variant.gamma_multiply(0.38)
-    };
+    let color = p.on_page_variant;
     let center = rect.center();
     ui.painter().line_segment(
         [
-            center + egui::vec2(4.0, -7.0),
+            center + egui::vec2(5.0, -8.0),
             center + egui::vec2(-3.0, 0.0),
         ],
         egui::Stroke::new(2.0, color),
@@ -2625,7 +2996,7 @@ fn back_button(ui: &mut egui::Ui, p: &Palette, enabled: bool) -> egui::Response 
     ui.painter().line_segment(
         [
             center + egui::vec2(-3.0, 0.0),
-            center + egui::vec2(4.0, 7.0),
+            center + egui::vec2(5.0, 8.0),
         ],
         egui::Stroke::new(2.0, color),
     );
@@ -2645,18 +3016,20 @@ fn app_bar_button(
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), sense);
-    let hovered = enabled && response.hovered();
-    let pressed = enabled && response.is_pointer_button_down_on();
-    let disc = if !enabled {
-        p.tone2.gamma_multiply(0.6)
-    } else if pressed {
-        mix(p.tone2, p.on_page, 0.10)
-    } else if hovered {
-        mix(p.tone2, p.on_page, 0.06)
-    } else {
-        p.tone2
-    };
-    ui.painter().circle_filled(rect.center(), 20.0, disc);
+    if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+        ui.painter().circle_filled(
+            rect.center(),
+            20.0,
+            with_alpha(
+                p.on_page,
+                if response.is_pointer_button_down_on() {
+                    14
+                } else {
+                    8
+                },
+            ),
+        );
+    }
     let color = if enabled {
         p.on_page_variant
     } else {
@@ -2693,12 +3066,6 @@ fn draw_plus(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) 
         ],
         stroke,
     );
-}
-
-fn draw_more(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
-    for offset in [-6.0, 0.0, 6.0] {
-        painter.circle_filled(center + egui::vec2(offset, 0.0), 1.9, color);
-    }
 }
 
 fn draw_refresh(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: egui::Color32) {
@@ -2748,7 +3115,7 @@ fn progress_bar(ui: &mut egui::Ui, p: &Palette, busy: bool) {
 fn error_banner(ui: &mut egui::Ui, p: &Palette, error: &str) {
     egui::Frame::NONE
         .fill(p.error_container)
-        .corner_radius(egui::CornerRadius::same(RADIUS))
+        .corner_radius(egui::CornerRadius::same(GROUP_RADIUS))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -2763,7 +3130,7 @@ fn error_banner(ui: &mut egui::Ui, p: &Palette, error: &str) {
 fn success_banner(ui: &mut egui::Ui, p: &Palette, notice: &str) {
     egui::Frame::NONE
         .fill(p.ok_container)
-        .corner_radius(egui::CornerRadius::same(RADIUS))
+        .corner_radius(egui::CornerRadius::same(GROUP_RADIUS))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -2788,7 +3155,7 @@ fn status_chip(phase: &str) -> (&'static str, ChipTone, bool) {
 
 fn status_sub(phase: &str) -> String {
     match phase {
-        "connected" => "已连接 · 10 秒刷新".to_owned(),
+        "connected" => "已连接 · 自动刷新".to_owned(),
         "starting" => "正在启动核心…".to_owned(),
         "stopping" => "正在停止核心…".to_owned(),
         "stopped" => "未运行 · 点按右侧启动".to_owned(),
@@ -2815,18 +3182,18 @@ fn chip(
     tone: ChipTone,
     dot: bool,
 ) -> f32 {
-    let font = egui::FontId::proportional(11.0);
+    let font = egui::FontId::proportional(12.0);
     let text_w = text_width(ui, label, font.clone());
-    let width = 10.0 + if dot { 11.0 } else { 0.0 } + text_w + 10.0;
-    let rect = egui::Rect::from_min_size(pos, egui::vec2(width, 24.0));
+    let width = 12.0 + if dot { 12.0 } else { 0.0 } + text_w + 12.0;
+    let rect = egui::Rect::from_min_size(pos, egui::vec2(width, 28.0));
     let (bg, fg) = chip_colors(p, tone);
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(RADIUS), bg);
-    let mut x = rect.left() + 10.0;
+    let mut x = rect.left() + 12.0;
     if dot {
         ui.painter()
             .circle_filled(egui::pos2(x + 2.5, rect.center().y), 2.5, fg);
-        x += 11.0;
+        x += 12.0;
     }
     ui.painter().text(
         egui::pos2(x, rect.center().y),
@@ -2836,11 +3203,6 @@ fn chip(
         fg,
     );
     width
-}
-
-fn draw_status_glyph(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
-    painter.circle_stroke(center, 6.0, egui::Stroke::new(1.2, color));
-    painter.circle_filled(center, 2.0, color);
 }
 
 fn draw_speed_glyph(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
@@ -2927,24 +3289,12 @@ fn toggle_button(
     };
     let response = ui.interact(rect, ui.scope_id().with("start-toggle"), sense);
     let t = ui.ctx().animate_bool_with_time(response.id, running, 0.22);
-
-    if enabled {
-        for i in 0..6 {
-            let radius = 44.0 + i as f32 * 1.4;
-            ui.painter().circle_filled(
-                rect.center() + egui::vec2(0.0, 8.0 + i as f32 * 1.1),
-                radius,
-                with_alpha(p.primary, 3),
-            );
-        }
-    }
-
     let scale = if enabled && response.is_pointer_button_down_on() {
-        0.96
+        0.97
     } else {
         1.0
     };
-    let radius = 44.0 * scale;
+    let radius = 40.0 * scale;
     let fill = if !enabled {
         p.tone2
     } else if response.hovered() {
@@ -2958,7 +3308,7 @@ fn toggle_button(
     } else {
         p.on_page_variant
     };
-    draw_play_pause(ui.painter(), rect.center(), 27.0 * scale, ink, t);
+    draw_play_pause(ui.painter(), rect.center(), 24.0 * scale, ink, t);
     response.on_hover_text(if running { "停止" } else { "启动" })
 }
 
@@ -2966,89 +3316,87 @@ fn status_card(
     ui: &mut egui::Ui,
     p: &Palette,
     state: Option<&State>,
+    phase_override: Option<&str>,
     core_mem: Option<CoreMem>,
     error: Option<&str>,
     busy: bool,
     action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 204.0);
-    let pad = 18.0;
-    let phase = state.map(|s| s.phase.as_str()).unwrap_or("");
-    let connected = phase == "connected";
-    let in_between = matches!(phase, "starting" | "stopping");
+    let rect = card(ui, p, 184.0);
+    let pad = 20.0;
+    let actual = state.map(|s| s.phase.as_str()).unwrap_or("");
+    let phase = phase_override.unwrap_or(actual);
+    let connected = actual == "connected";
+    let in_between = matches!(actual, "starting" | "stopping");
     let running = connected || in_between;
     let enabled = !busy;
 
-    let toggle_center = egui::pos2(rect.right() - pad - 44.0, rect.center().y);
-    dodecagon(
-        ui.painter(),
-        toggle_center,
-        62.0,
-        with_alpha(p.primary, if p.dark { 26 } else { 18 }),
-    );
-
     let left = rect.left() + pad;
     let top = rect.top() + pad;
-    let title_font = egui::FontId::proportional(15.0);
-    draw_status_glyph(
-        ui.painter(),
-        egui::pos2(left + 7.0, top + 12.0),
-        p.on_page_variant,
-    );
-    text_semibold(
-        ui.painter(),
-        egui::pos2(left + 18.0, top + 12.0),
-        "状态",
-        title_font.clone(),
-        p.on_page,
-        egui::Align2::LEFT_CENTER,
-    );
-    let (chip_label, tone, dot) = if state.is_none() && error.is_some() {
+    let (chip_label, tone, dot) = if phase.is_empty() && error.is_some() {
         ("错误", ChipTone::Error, false)
     } else {
         status_chip(phase)
     };
-    let chip_x = left + 18.0 + text_width(ui, "状态", title_font) + 10.0;
-    chip(ui, p, egui::pos2(chip_x, top), chip_label, tone, dot);
+    chip(ui, p, egui::pos2(left, top), chip_label, tone, dot);
 
     let profile = state
         .map(|s| s.profile_name.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("—");
     let profile = display_tag(profile);
-    let max_width = (rect.width() - pad * 2.0 - 88.0 - 14.0).max(80.0);
-    let (profile, profile_font) = fit_text(ui, &profile, 33.0, 21.0, max_width);
+    let max_width = (rect.width() - pad * 2.0 - 88.0 - 24.0).max(80.0);
+    let (profile_text, profile_font) = fit_text(ui, &profile, 28.0, 19.0, max_width);
+    let profile_y = top + 46.0;
+    let profile_width = text_width(ui, &profile_text, profile_font.clone());
     let profile_color = if running {
         p.on_page
     } else {
         p.on_page_variant
     };
     ui.painter().text(
-        egui::pos2(left, top + 30.0),
-        egui::Align2::LEFT_TOP,
-        profile,
+        egui::pos2(left, profile_y),
+        egui::Align2::LEFT_CENTER,
+        &profile_text,
         profile_font,
         profile_color,
     );
-    let sub = if state.is_none() && error.is_some() {
+    draw_chevron(
+        ui.painter(),
+        egui::pos2(left + profile_width + 12.0, profile_y),
+        p.on_page_variant,
+    );
+    let profile_hit = egui::Rect::from_min_size(
+        egui::pos2(left, profile_y - 24.0),
+        egui::vec2(profile_width + 28.0, 48.0),
+    );
+    let profile_response = ui.interact(
+        profile_hit,
+        ui.scope_id().with("status-profile"),
+        egui::Sense::click(),
+    );
+    if profile_response.clicked() {
+        *action = Some(UiAction::Section(ManageSection::Profiles));
+    }
+
+    let sub = if phase.is_empty() && error.is_some() {
         "无法读取状态".to_owned()
     } else {
         status_sub(phase)
     };
     ui.painter().text(
-        egui::pos2(left, top + 76.0),
-        egui::Align2::LEFT_TOP,
+        egui::pos2(left, profile_y + 30.0),
+        egui::Align2::LEFT_CENTER,
         sub,
-        egui::FontId::proportional(13.0),
+        egui::FontId::proportional(14.0),
         p.on_page_variant,
     );
 
-    let cell_x = left;
     let cell_bottom = rect.bottom() - pad;
-    let data_x = cell_x + 92.0;
-    let label_font = egui::FontId::proportional(10.0);
+    let data_x = left + 92.0;
+    let label_font = egui::FontId::proportional(12.0);
     ui.painter().text(
-        egui::pos2(cell_x, cell_bottom - 34.0),
+        egui::pos2(left, cell_bottom - 34.0),
         egui::Align2::LEFT_CENTER,
         "进程内存",
         label_font.clone(),
@@ -3068,21 +3416,22 @@ fn status_card(
     let (process_text, process_color) = metric(core_mem.map(|mem| mem.process));
     let (data_text, data_color) = metric(core_mem.and_then(|mem| mem.data));
     ui.painter().text(
-        egui::pos2(cell_x, cell_bottom - 13.0),
+        egui::pos2(left, cell_bottom - 13.0),
         egui::Align2::LEFT_CENTER,
         &process_text,
-        font_for(&process_text, 18.0),
+        font_for(&process_text, 16.0),
         process_color,
     );
     ui.painter().text(
         egui::pos2(data_x, cell_bottom - 13.0),
         egui::Align2::LEFT_CENTER,
         &data_text,
-        font_for(&data_text, 18.0),
+        font_for(&data_text, 16.0),
         data_color,
     );
 
-    let toggle_rect = egui::Rect::from_center_size(toggle_center, egui::vec2(88.0, 88.0));
+    let toggle_center = egui::pos2(rect.right() - pad - 40.0, rect.center().y);
+    let toggle_rect = egui::Rect::from_center_size(toggle_center, egui::vec2(80.0, 80.0));
     let toggle_enabled = enabled && !in_between;
     let response = toggle_button(ui, p, toggle_rect, running, toggle_enabled);
     if response.clicked() {
@@ -3153,15 +3502,13 @@ fn speed_tile(
     total: Option<u64>,
     up: bool,
 ) {
-    ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(RADIUS), p.tone);
     let series = if up {
         mix(p.primary, p.card, 0.45)
     } else {
         p.primary
     };
-    let x = rect.left() + 14.0;
-    let y = rect.top() + 12.0;
+    let x = rect.left();
+    let y = rect.top();
     draw_arrow(
         ui.painter(),
         egui::pos2(x + 5.0, y + 6.0),
@@ -3173,21 +3520,21 @@ fn speed_tile(
         egui::pos2(x + 14.0, y + 6.0),
         egui::Align2::LEFT_CENTER,
         if up { "上传" } else { "下载" },
-        egui::FontId::proportional(11.0),
+        egui::FontId::proportional(12.0),
         p.on_page_variant,
     );
 
     let chart = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 10.0, rect.top() + 76.0),
-        egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
+        egui::pos2(rect.left(), rect.bottom() - 32.0),
+        egui::pos2(rect.right(), rect.bottom()),
     );
     draw_chart(ui.painter(), chart, history, series);
 
     if let Some(speed) = speed {
         let (value, unit) = speed_parts(speed);
-        let figure_font = bold_font(26.0);
+        let figure_font = bold_font(24.0);
         ui.painter().text(
-            egui::pos2(x, y + 20.0),
+            egui::pos2(x, y + 18.0),
             egui::Align2::LEFT_TOP,
             &value,
             figure_font.clone(),
@@ -3195,18 +3542,18 @@ fn speed_tile(
         );
         let value_width = text_width(ui, &value, figure_font);
         ui.painter().text(
-            egui::pos2(x + value_width + 3.0, y + 34.0),
+            egui::pos2(x + value_width + 3.0, y + 31.0),
             egui::Align2::LEFT_TOP,
             unit,
-            egui::FontId::proportional(10.5),
+            egui::FontId::proportional(11.0),
             p.on_page_variant,
         );
     } else {
         ui.painter().text(
-            egui::pos2(x, y + 20.0),
+            egui::pos2(x, y + 18.0),
             egui::Align2::LEFT_TOP,
             "—",
-            egui::FontId::proportional(24.0),
+            egui::FontId::proportional(22.0),
             p.on_page_variant,
         );
     }
@@ -3215,45 +3562,53 @@ fn speed_tile(
         None => "总计 —".to_owned(),
     };
     ui.painter().text(
-        egui::pos2(x, y + 54.0),
+        egui::pos2(x, y + 52.0),
         egui::Align2::LEFT_TOP,
         total,
-        egui::FontId::proportional(10.5),
+        egui::FontId::proportional(12.0),
         p.on_page_variant,
     );
 }
 
 fn traffic_card(ui: &mut egui::Ui, p: &Palette, stats: Option<&Stats>, speeds: &Speeds) {
-    let rect = card(ui, p, 190.0);
+    let rect = card(ui, p, 164.0);
     let pad = 18.0;
     let left = rect.left() + pad;
     let top = rect.top() + pad;
     draw_speed_glyph(
         ui.painter(),
-        egui::pos2(left + 8.0, top + 12.0),
+        egui::pos2(left + 8.0, top + 10.0),
         p.on_page_variant,
     );
     text_semibold(
         ui.painter(),
-        egui::pos2(left + 20.0, top + 12.0),
+        egui::pos2(left + 20.0, top + 10.0),
         "网络流量",
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(16.0),
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
 
-    let tiles_top = top + 24.0 + 12.0;
-    let tile_height = rect.bottom() - pad - tiles_top;
-    let gap = 10.0;
-    let tile_width = (rect.width() - pad * 2.0 - gap) / 2.0;
+    let columns_top = top + 34.0;
+    let column_height = rect.bottom() - pad - columns_top;
+    let gap = 24.0;
+    let column_width = (rect.width() - pad * 2.0 - gap) / 2.0;
+    let divider_x = left + column_width + gap / 2.0;
+    ui.painter().line_segment(
+        [
+            egui::pos2(divider_x, columns_top),
+            egui::pos2(divider_x, rect.bottom() - pad),
+        ],
+        egui::Stroke::new(1.0, p.outline_variant),
+    );
     let tx = stats.map(|s| s.tx);
     let rx = stats.map(|s| s.rx);
     speed_tile(
         ui,
         p,
         egui::Rect::from_min_size(
-            egui::pos2(left, tiles_top),
-            egui::vec2(tile_width, tile_height),
+            egui::pos2(left, columns_top),
+            egui::vec2(column_width, column_height),
         ),
         &speeds.up,
         speeds.up.back().copied(),
@@ -3264,8 +3619,8 @@ fn traffic_card(ui: &mut egui::Ui, p: &Palette, stats: Option<&Stats>, speeds: &
         ui,
         p,
         egui::Rect::from_min_size(
-            egui::pos2(left + tile_width + gap, tiles_top),
-            egui::vec2(tile_width, tile_height),
+            egui::pos2(left + column_width + gap, columns_top),
+            egui::vec2(column_width, column_height),
         ),
         &speeds.down,
         speeds.down.back().copied(),
@@ -3291,33 +3646,66 @@ fn draw_chevron(painter: &egui::Painter, center: egui::Pos2, color: egui::Color3
     );
 }
 
-fn ip_row(
+fn draw_chevron_vertical(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    up: bool,
+    color: egui::Color32,
+) {
+    let dy = if up { -2.5 } else { 2.5 };
+    let stroke = egui::Stroke::new(1.6, color);
+    painter.line_segment(
+        [
+            egui::pos2(center.x - 5.0, center.y - dy),
+            egui::pos2(center.x, center.y + dy),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(center.x, center.y + dy),
+            egui::pos2(center.x + 5.0, center.y - dy),
+        ],
+        stroke,
+    );
+}
+
+fn dashboard_list(
     ui: &mut egui::Ui,
     p: &Palette,
     ip: Option<&IpInfo>,
     loading: bool,
     failed: bool,
     phase: &str,
+    enabled: bool,
+    action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 92.0);
-    let pad = 18.0;
-    let top = rect.top() + 26.0;
-    draw_globe_glyph(
-        ui.painter(),
-        egui::Rect::from_center_size(
-            egui::pos2(rect.left() + pad + 7.0, top),
-            egui::vec2(14.0, 14.0),
-        ),
-        p.on_page_variant,
-    );
-    ui.painter().text(
-        egui::pos2(rect.left() + pad + 20.0, top),
-        egui::Align2::LEFT_CENTER,
-        "出口 IP",
-        egui::FontId::proportional(12.0),
-        p.on_page_variant,
-    );
+    const ROW: f32 = 64.0;
+    let rows = 2;
+    let rect = list_surface(ui, p, rows, ROW);
+    let row0 = list_row_rect(rect, 0, ROW);
+    let row1 = list_row_rect(rect, 1, ROW);
+    let badge =
+        |ui: &egui::Ui, row: egui::Rect, glyph: fn(&egui::Painter, egui::Rect, egui::Color32)| {
+            let center = egui::pos2(row.left() + 16.0 + 18.0, row.center().y);
+            ui.painter().circle_filled(center, 18.0, p.tone);
+            glyph(
+                ui.painter(),
+                egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
+                p.on_page_variant,
+            );
+            row.left() + 16.0 + 36.0 + 12.0
+        };
 
+    let text_x = badge(ui, row0, draw_globe_glyph);
+    text_semibold(
+        ui.painter(),
+        egui::pos2(text_x, row0.center().y - 10.0),
+        "出口 IP",
+        egui::FontId::proportional(14.0),
+        p.on_page,
+        egui::Align2::LEFT_CENTER,
+    );
     let state = match phase {
         "connected" => "代理出口",
         "starting" | "stopping" => "切换中",
@@ -3337,25 +3725,70 @@ fn ip_row(
         }
     };
     ui.painter().text(
-        egui::pos2(rect.right() - pad, top),
-        egui::Align2::RIGHT_CENTER,
-        meta,
+        egui::pos2(text_x, row0.center().y + 11.0),
+        egui::Align2::LEFT_CENTER,
+        &meta,
         egui::FontId::proportional(12.0),
         p.on_page_variant,
     );
-
     let (figure, color) = match ip {
         Some(info) if !info.ip.is_empty() => (info.ip.as_str(), p.on_page),
         _ => ("—", p.on_page_variant),
     };
-    let (figure, font) = fit_text(ui, figure, 20.0, 12.0, rect.width() - pad * 2.0);
+    let max_ip = (row0.width() - (text_x - row0.left()) - 16.0 - 96.0).max(80.0);
+    let (figure, font) = fit_text(ui, figure, 15.0, 11.0, max_ip);
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 60.0),
-        egui::Align2::LEFT_CENTER,
+        egui::pos2(row0.right() - 16.0, row0.center().y),
+        egui::Align2::RIGHT_CENTER,
         figure,
         font,
         color,
     );
+
+    row_divider(ui, p, rect, 1, ROW);
+    let response = ui.interact(
+        row1,
+        ui.scope_id().with("restart-row"),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    row_press(ui, p, row1, 1, rows, &response);
+    let text_x = badge(ui, row1, draw_refresh_icon);
+    let ink = if enabled {
+        p.on_page
+    } else {
+        p.on_page.gamma_multiply(0.38)
+    };
+    let soft = if enabled {
+        p.on_page_variant
+    } else {
+        p.on_page_variant.gamma_multiply(0.38)
+    };
+    text_semibold(
+        ui.painter(),
+        egui::pos2(text_x, row1.center().y - 10.0),
+        "重启服务",
+        egui::FontId::proportional(14.0),
+        ink,
+        egui::Align2::LEFT_CENTER,
+    );
+    ui.painter().text(
+        egui::pos2(text_x, row1.center().y + 11.0),
+        egui::Align2::LEFT_CENTER,
+        "重新启动 sing-box 核心",
+        egui::FontId::proportional(12.0),
+        soft,
+    );
+    if response.clicked() {
+        *action = Some(UiAction::Restart);
+    }
+}
+
+fn draw_refresh_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    draw_refresh(painter, rect.center(), 7.0, color);
 }
 
 fn draw_globe_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
@@ -3381,73 +3814,6 @@ fn draw_globe_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Colo
         ],
         stroke,
     );
-}
-
-fn restart_card(ui: &mut egui::Ui, p: &Palette, enabled: bool, action: &mut Option<UiAction>) {
-    let rect = card(ui, p, 92.0);
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with("restart-row"),
-        if enabled {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        },
-    );
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(RADIUS),
-            with_alpha(p.on_page, if p.dark { 5 } else { 4 }),
-        );
-    }
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    ui.painter().circle_filled(badge_center, 24.0, p.tone2);
-    draw_refresh(
-        ui.painter(),
-        badge_center,
-        9.0,
-        if enabled {
-            p.primary
-        } else {
-            p.primary.gamma_multiply(0.38)
-        },
-    );
-    let text_x = rect.left() + pad + 48.0 + 12.0;
-    let ink = if enabled {
-        p.on_page
-    } else {
-        p.on_page.gamma_multiply(0.38)
-    };
-    let soft = if enabled {
-        p.on_page_variant
-    } else {
-        p.on_page_variant.gamma_multiply(0.38)
-    };
-    text_semibold(
-        ui.painter(),
-        egui::pos2(text_x, rect.center().y - 10.0),
-        "重启服务",
-        egui::FontId::proportional(16.0),
-        ink,
-        egui::Align2::LEFT_CENTER,
-    );
-    ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
-        egui::Align2::LEFT_CENTER,
-        "重新启动 sing-box 核心",
-        egui::FontId::proportional(12.0),
-        soft,
-    );
-    draw_chevron(
-        ui.painter(),
-        egui::pos2(rect.right() - pad - 10.0, rect.center().y),
-        soft,
-    );
-    if response.clicked() {
-        *action = Some(UiAction::Restart);
-    }
 }
 
 fn draw_power(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: egui::Color32) {
@@ -3526,35 +3892,12 @@ fn switch_at(
     response
 }
 
-fn autostart_card(
+fn settings_switch_row(
     ui: &mut egui::Ui,
     p: &Palette,
-    on: bool,
-    enabled: bool,
-    action: &mut Option<UiAction>,
-) {
-    let subtitle = if on {
-        "随系统启动"
-    } else {
-        "仅手动启动"
-    };
-    if switch_card(
-        ui,
-        p,
-        "autostart-row",
-        "开机自启",
-        subtitle,
-        on,
-        enabled,
-        draw_power_glyph,
-    ) {
-        *action = Some(UiAction::Autostart(!on));
-    }
-}
-
-fn switch_card(
-    ui: &mut egui::Ui,
-    p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
     id: &str,
     title: &str,
     subtitle: &str,
@@ -3562,81 +3905,7 @@ fn switch_card(
     enabled: bool,
     glyph: fn(&egui::Painter, egui::Rect, egui::Color32),
 ) -> bool {
-    let rect = card(ui, p, 92.0);
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    let badge_fill = if on {
-        if enabled {
-            p.primary
-        } else {
-            p.primary.gamma_multiply(0.38)
-        }
-    } else {
-        p.card
-    };
-    if on {
-        dodecagon(ui.painter(), badge_center, 24.0, badge_fill);
-    } else {
-        ui.painter().circle_filled(badge_center, 24.0, badge_fill);
-        ui.painter().circle_stroke(
-            badge_center,
-            23.5,
-            egui::Stroke::new(
-                1.0,
-                if enabled {
-                    p.outline
-                } else {
-                    p.outline.gamma_multiply(0.5)
-                },
-            ),
-        );
-    }
-    let badge_ink = if !enabled {
-        p.on_page_variant.gamma_multiply(0.38)
-    } else if on {
-        p.on_primary
-    } else {
-        p.on_page_variant
-    };
-    glyph(
-        ui.painter(),
-        egui::Rect::from_center_size(badge_center, egui::vec2(20.0, 20.0)),
-        badge_ink,
-    );
-
-    let text_x = rect.left() + pad + 48.0 + 12.0;
-    let ink = if enabled {
-        p.on_page
-    } else {
-        p.on_page.gamma_multiply(0.38)
-    };
-    let soft = if enabled {
-        p.on_page_variant
-    } else {
-        p.on_page_variant.gamma_multiply(0.38)
-    };
-    text_semibold(
-        ui.painter(),
-        egui::pos2(text_x, rect.center().y - 10.0),
-        title,
-        egui::FontId::proportional(16.0),
-        ink,
-        egui::Align2::LEFT_CENTER,
-    );
-    ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
-        egui::Align2::LEFT_CENTER,
-        subtitle,
-        egui::FontId::proportional(12.0),
-        soft,
-    );
-
-    let switch_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - pad - 26.0, rect.center().y),
-        egui::vec2(52.0, 48.0),
-    );
-    let switch = switch_at(ui, p, id, switch_rect, on, enabled);
-    let row = ui.interact(
+    let response = ui.interact(
         rect,
         ui.scope_id().with((id, "row")),
         if enabled {
@@ -3645,155 +3914,333 @@ fn switch_card(
             egui::Sense::hover()
         },
     );
-    switch.clicked() || row.clicked()
+    row_press(ui, p, rect, index, rows, &response);
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
+    glyph(
+        ui.painter(),
+        egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
+        if enabled {
+            p.on_page_variant
+        } else {
+            p.on_page_variant.gamma_multiply(0.38)
+        },
+    );
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
+    let ink = if enabled {
+        p.on_page
+    } else {
+        p.on_page.gamma_multiply(0.38)
+    };
+    text_semibold(
+        ui.painter(),
+        egui::pos2(text_x, rect.center().y - 10.0),
+        title,
+        egui::FontId::proportional(15.0),
+        ink,
+        egui::Align2::LEFT_CENTER,
+    );
+    ui.painter().text(
+        egui::pos2(text_x, rect.center().y + 11.0),
+        egui::Align2::LEFT_CENTER,
+        subtitle,
+        egui::FontId::proportional(12.0),
+        if enabled {
+            p.on_page_variant
+        } else {
+            p.on_page_variant.gamma_multiply(0.38)
+        },
+    );
+    let switch_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 16.0 - 26.0, rect.center().y),
+        egui::vec2(52.0, 48.0),
+    );
+    let switch = switch_at(ui, p, id, switch_rect, on, enabled);
+    switch.clicked() || response.clicked()
 }
 
-fn link_row(
+fn settings_action_row(
     ui: &mut egui::Ui,
     p: &Palette,
-    enabled: bool,
-    id: &str,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
     title: &str,
     subtitle: &str,
-    glyph_color: egui::Color32,
-    glyph: fn(&egui::Painter, egui::Rect, egui::Color32),
-    on_click: UiAction,
-    action: &mut Option<UiAction>,
-) {
-    let rect = card(ui, p, 92.0);
+    enabled: bool,
+) -> bool {
     let response = ui.interact(
         rect,
-        ui.scope_id().with(id),
+        ui.scope_id().with(("settings-action", index)),
         if enabled {
             egui::Sense::click()
         } else {
             egui::Sense::hover()
         },
     );
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(RADIUS),
-            with_alpha(p.on_page, if p.dark { 5 } else { 4 }),
-        );
-    }
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    ui.painter().circle_filled(badge_center, 24.0, p.tone2);
-    let glyph_color = if enabled {
-        glyph_color
-    } else {
-        glyph_color.gamma_multiply(0.38)
-    };
-    glyph(
+    row_press(ui, p, rect, index, rows, &response);
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
+    draw_refresh(
         ui.painter(),
-        egui::Rect::from_center_size(badge_center, egui::vec2(20.0, 20.0)),
-        glyph_color,
+        center,
+        7.0,
+        if enabled {
+            p.primary
+        } else {
+            p.primary.gamma_multiply(0.38)
+        },
     );
-    let text_x = rect.left() + pad + 48.0 + 12.0;
-    let title = middle_clip(ui, title, (rect.width() - 116.0).max(1.0), 16.0);
-    let ink = if enabled {
-        p.on_page
-    } else {
-        p.on_page.gamma_multiply(0.38)
-    };
-    let soft = if enabled {
-        p.on_page_variant
-    } else {
-        p.on_page_variant.gamma_multiply(0.38)
-    };
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
     text_semibold(
         ui.painter(),
         egui::pos2(text_x, rect.center().y - 10.0),
-        &title,
-        egui::FontId::proportional(16.0),
-        ink,
+        title,
+        egui::FontId::proportional(15.0),
+        if enabled {
+            p.on_page
+        } else {
+            p.on_page.gamma_multiply(0.38)
+        },
         egui::Align2::LEFT_CENTER,
     );
     ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
+        egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
         egui::FontId::proportional(12.0),
-        soft,
+        p.on_page_variant,
+    );
+    response.clicked()
+}
+
+fn settings_link_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
+    title: &str,
+    subtitle: &str,
+    glyph: fn(&egui::Painter, egui::Rect, egui::Color32),
+    enabled: bool,
+) -> bool {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("settings-link", title)),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    row_press(ui, p, rect, index, rows, &response);
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
+    glyph(
+        ui.painter(),
+        egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
+        p.on_page_variant,
+    );
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
+    text_semibold(
+        ui.painter(),
+        egui::pos2(text_x, rect.center().y - 10.0),
+        title,
+        egui::FontId::proportional(15.0),
+        p.on_page,
+        egui::Align2::LEFT_CENTER,
+    );
+    ui.painter().text(
+        egui::pos2(text_x, rect.center().y + 11.0),
+        egui::Align2::LEFT_CENTER,
+        subtitle,
+        egui::FontId::proportional(12.0),
+        p.on_page_variant,
     );
     draw_chevron(
         ui.painter(),
-        egui::pos2(rect.right() - pad - 10.0, rect.center().y),
-        soft,
-    );
-    if response.clicked() {
-        *action = Some(on_click);
-    }
-}
-
-fn logs_row(ui: &mut egui::Ui, p: &Palette, enabled: bool, action: &mut Option<UiAction>) {
-    link_row(
-        ui,
-        p,
-        enabled,
-        "logs-row",
-        "日志",
-        "最近 300 行核心输出",
+        egui::pos2(rect.right() - 18.0, rect.center().y),
         p.on_page_variant,
-        draw_log_glyph,
-        UiAction::OpenLogs,
-        action,
     );
+    response.clicked()
 }
 
-fn share_card(
+#[allow(clippy::too_many_arguments)]
+fn settings_page(
     ui: &mut egui::Ui,
     p: &Palette,
+    autostart: bool,
     share: Option<&ShareInfo>,
-    loading: bool,
-    toggling: bool,
+    loading_share: bool,
+    toggling_share: bool,
+    refreshing_share: bool,
     core_running: bool,
+    share_on: bool,
+    banner_error: Option<&str>,
+    banner_notice: Option<&str>,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    let on = share.is_some_and(|share| share.enabled);
-    let subtitle = if toggling {
-        "正在切换…"
-    } else if loading {
-        "正在读取…"
-    } else if share.is_none() {
-        "状态读取失败"
-    } else if on && !core_running {
-        "已开启，核心未运行"
-    } else if on {
-        "已开启，热点设备自动分流"
-    } else {
-        "热点设备连接后自动分流"
-    };
-    let ready = enabled && !toggling && share.is_some();
-    if switch_card(
-        ui,
-        p,
-        "share-row",
-        "热点共享",
-        subtitle,
-        on,
-        ready,
-        draw_share_glyph,
-    ) {
-        *action = Some(UiAction::SetShare(!on));
-    }
-}
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(6.0);
+            if let Some(err) = banner_error {
+                error_banner(ui, p, err);
+                ui.add_space(12.0);
+            } else if let Some(notice) = banner_notice {
+                success_banner(ui, p, notice);
+                ui.add_space(12.0);
+            }
 
-fn rulesets_row(ui: &mut egui::Ui, p: &Palette, enabled: bool, action: &mut Option<UiAction>) {
-    link_row(
-        ui,
-        p,
-        enabled,
-        "rulesets-row",
-        "规则集",
-        "查看并更新配置引用的规则集",
-        p.on_page_variant,
-        draw_ruleset_glyph,
-        UiAction::OpenRulesets,
-        action,
-    );
+            section_header(ui, p, "连接");
+            let can_refresh = share_on && core_running && share.is_some_and(|share| share.refresh);
+            let rows = if can_refresh { 3 } else { 2 };
+            let group = list_surface(ui, p, rows, 72.0);
+            let row0 = list_row_rect(group, 0, 72.0);
+            if settings_switch_row(
+                ui,
+                p,
+                row0,
+                0,
+                rows,
+                "autostart-row",
+                "开机自启",
+                if autostart {
+                    "随系统启动"
+                } else {
+                    "仅手动启动"
+                },
+                autostart,
+                enabled,
+                draw_power_glyph,
+            ) {
+                *action = Some(UiAction::Autostart(!autostart));
+            }
+            row_divider(ui, p, group, 1, 72.0);
+            let row1 = list_row_rect(group, 1, 72.0);
+            let share_subtitle = if toggling_share {
+                "正在切换…"
+            } else if share.is_none() && loading_share {
+                "正在读取…"
+            } else if share.is_none() {
+                "状态读取失败"
+            } else if share_on && !core_running {
+                "已开启，核心未运行"
+            } else if share_on {
+                "已开启，热点设备自动分流"
+            } else {
+                "热点设备连接后自动分流"
+            };
+            let share_ready = enabled && !toggling_share && share.is_some();
+            if settings_switch_row(
+                ui,
+                p,
+                row1,
+                1,
+                rows,
+                "share-row",
+                "热点共享",
+                share_subtitle,
+                share_on,
+                share_ready,
+                draw_share_glyph,
+            ) {
+                *action = Some(UiAction::SetShare(!share_on));
+            }
+            if can_refresh {
+                row_divider(ui, p, group, 2, 72.0);
+                let row2 = list_row_rect(group, 2, 72.0);
+                if settings_action_row(
+                    ui,
+                    p,
+                    row2,
+                    2,
+                    rows,
+                    if refreshing_share {
+                        "正在重新应用…"
+                    } else {
+                        "重新应用共享规则"
+                    },
+                    "Wi-Fi 或移动数据切换后重新分流",
+                    enabled && !refreshing_share,
+                ) {
+                    *action = Some(UiAction::RefreshShareRouting);
+                }
+            }
+
+            ui.add_space(16.0);
+            section_header(ui, p, "维护");
+            let group = list_surface(ui, p, 2, 64.0);
+            let row0 = list_row_rect(group, 0, 64.0);
+            if settings_link_row(
+                ui,
+                p,
+                row0,
+                0,
+                2,
+                "规则集",
+                "查看并更新配置引用的规则集",
+                draw_ruleset_glyph,
+                enabled,
+            ) {
+                *action = Some(UiAction::OpenRulesets);
+            }
+            row_divider(ui, p, group, 1, 64.0);
+            let row1 = list_row_rect(group, 1, 64.0);
+            if settings_link_row(
+                ui,
+                p,
+                row1,
+                1,
+                2,
+                "日志",
+                "最近 300 行核心输出",
+                draw_log_glyph,
+                enabled,
+            ) {
+                *action = Some(UiAction::OpenLogs);
+            }
+
+            ui.add_space(16.0);
+            section_header(ui, p, "关于");
+            let group = list_surface(ui, p, 1, 72.0);
+            let row = list_row_rect(group, 0, 72.0);
+            let center = egui::pos2(row.left() + 16.0 + 18.0, row.center().y);
+            ui.painter().circle_filled(center, 18.0, p.primary);
+            draw_play_pause(
+                ui.painter(),
+                center + egui::vec2(1.0, 0.0),
+                12.0,
+                p.on_primary,
+                0.0,
+            );
+            let text_x = row.left() + 16.0 + 36.0 + 12.0;
+            text_semibold(
+                ui.painter(),
+                egui::pos2(text_x, row.center().y - 10.0),
+                "sb4a",
+                egui::FontId::proportional(15.0),
+                p.on_page,
+                egui::Align2::LEFT_CENTER,
+            );
+            ui.painter().text(
+                egui::pos2(text_x, row.center().y + 11.0),
+                egui::Align2::LEFT_CENTER,
+                format!("Android 管理端 v{} · GPL-3.0", env!("CARGO_PKG_VERSION")),
+                egui::FontId::proportional(12.0),
+                p.on_page_variant,
+            );
+            ui.painter().text(
+                egui::pos2(row.right() - 16.0, row.center().y),
+                egui::Align2::RIGHT_CENTER,
+                "sing-box",
+                font_for("sing-box", 12.0),
+                p.on_page_variant,
+            );
+            ui.add_space(24.0);
+        });
 }
 
 fn rulesets_page(
@@ -3806,22 +4253,21 @@ fn rulesets_page(
     action: &mut Option<UiAction>,
 ) {
     if rulesets.is_empty() {
-        let rect = card(ui, p, 116.0);
-        let pad = 18.0;
+        let rect = list_surface(ui, p, 1, 132.0);
         text_semibold(
             ui.painter(),
-            egui::pos2(rect.left() + pad, rect.top() + 38.0),
+            egui::pos2(rect.left() + 20.0, rect.top() + 44.0),
             if loading {
                 "正在读取规则集…"
             } else {
                 "当前配置没有引用规则集"
             },
-            egui::FontId::proportional(15.0),
+            egui::FontId::proportional(16.0),
             p.on_page,
             egui::Align2::LEFT_CENTER,
         );
         ui.painter().text(
-            egui::pos2(rect.left() + pad, rect.top() + 66.0),
+            egui::pos2(rect.left() + 20.0, rect.top() + 72.0),
             egui::Align2::LEFT_CENTER,
             if loading {
                 "稍候即可看到规则集列表"
@@ -3851,25 +4297,27 @@ fn rulesets_page(
         *action = Some(UiAction::UpdateRulesets);
     }
     ui.add_space(14.0);
-    for ruleset in rulesets {
-        ruleset_card(ui, p, ruleset);
-        ui.add_space(14.0);
+    section_header(ui, p, &format!("规则集 · {}", rulesets.len()));
+    let rows = rulesets.len();
+    let group = list_surface(ui, p, rows, 64.0);
+    for (index, ruleset) in rulesets.iter().enumerate() {
+        row_divider(ui, p, group, index, 64.0);
+        let row = list_row_rect(group, index, 64.0);
+        ruleset_card(ui, p, row, ruleset);
     }
 }
 
-fn ruleset_card(ui: &mut egui::Ui, p: &Palette, ruleset: &RulesetInfo) {
-    let rect = card(ui, p, 84.0);
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    ui.painter().circle_filled(badge_center, 24.0, p.tone2);
+fn ruleset_card(ui: &mut egui::Ui, p: &Palette, rect: egui::Rect, ruleset: &RulesetInfo) {
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
     draw_ruleset_glyph(
         ui.painter(),
-        egui::Rect::from_center_size(badge_center, egui::vec2(20.0, 20.0)),
+        egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
         p.on_page_variant,
     );
-    let text_x = rect.left() + pad + 48.0 + 12.0;
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
     let right_width = 64.0;
-    let max_width = (rect.right() - pad - right_width - text_x).max(80.0);
+    let max_width = (rect.right() - 16.0 - right_width - text_x).max(80.0);
     let title = if ruleset.tag.is_empty() {
         ruleset.source.as_str()
     } else {
@@ -3899,7 +4347,7 @@ fn ruleset_card(ui: &mut egui::Ui, p: &Palette, ruleset: &RulesetInfo) {
     } else {
         parts.join(" · ")
     };
-    let (subtitle, sub_font) = fit_text(ui, &subtitle, 11.5, 10.0, max_width);
+    let (subtitle, sub_font) = fit_text(ui, &subtitle, 11.0, 9.5, max_width);
     ui.painter().text(
         egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
@@ -3915,10 +4363,10 @@ fn ruleset_card(ui: &mut egui::Ui, p: &Palette, ruleset: &RulesetInfo) {
         ("未缓存".to_owned(), p.error)
     };
     ui.painter().text(
-        egui::pos2(rect.right() - pad, rect.center().y),
+        egui::pos2(rect.right() - 16.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         label,
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(11.0),
         color,
     );
 }
@@ -3944,8 +4392,8 @@ fn import_card(
     let height = if error.is_some() { 392.0 } else { 340.0 };
     let rect = card(ui, p, height);
     let inner = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 18.0, rect.top() + 16.0),
-        egui::pos2(rect.right() - 18.0, rect.bottom() - 16.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 18.0),
+        egui::pos2(rect.right() - 20.0, rect.bottom() - 18.0),
     );
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -3967,7 +4415,7 @@ fn import_card(
                 ui.painter(),
                 egui::pos2(header.left() + 22.0, header.center().y),
                 "从剪贴板导入",
-                egui::FontId::proportional(15.0),
+                egui::FontId::proportional(16.0),
                 p.on_page,
                 egui::Align2::LEFT_CENTER,
             );
@@ -3977,12 +4425,12 @@ fn import_card(
                 egui::Sense::hover(),
             );
             ui.painter()
-                .rect_filled(block, egui::CornerRadius::same(RADIUS), p.tone2);
+                .rect_filled(block, egui::CornerRadius::same(GROUP_RADIUS), p.tone2);
             ui.painter().text(
                 egui::pos2(block.left() + 16.0, block.top() + 18.0),
                 egui::Align2::LEFT_CENTER,
                 "剪贴板配置",
-                egui::FontId::proportional(10.0),
+                egui::FontId::proportional(12.0),
                 p.on_page_variant,
             );
             let (figure, figure_color) = if size > 0 {
@@ -4026,7 +4474,7 @@ fn import_card(
                 ui.add_space(12.0);
                 egui::Frame::NONE
                     .fill(p.error_container)
-                    .corner_radius(egui::CornerRadius::same(RADIUS))
+                    .corner_radius(egui::CornerRadius::same(GROUP_RADIUS))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -4071,6 +4519,8 @@ fn import_card(
             {
                 *action = Some(UiAction::ImportConfig);
             }
+            let remaining = (inner.bottom() - ui.cursor().top()).max(0.0);
+            ui.allocate_space(egui::vec2(inner.width(), remaining));
         },
     );
 }
@@ -4084,42 +4534,31 @@ fn exports_card(
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    ui.add_space(18.0);
-    let (header, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
-    text_semibold(
-        ui.painter(),
-        egui::pos2(header.left(), header.center().y),
-        "从文件导入",
-        egui::FontId::proportional(15.0),
-        p.on_page,
-        egui::Align2::LEFT_CENTER,
-    );
-    ui.add_space(8.0);
+    ui.add_space(20.0);
+    section_header(ui, p, "从文件导入");
     if let Some(error) = error {
         error_banner(ui, p, error);
-        ui.add_space(14.0);
+        ui.add_space(12.0);
     }
     if files.is_empty() {
         if error.is_some() {
             return;
         }
-        let rect = card(ui, p, 92.0);
-        let pad = 18.0;
+        let rect = list_surface(ui, p, 1, 116.0);
         text_semibold(
             ui.painter(),
-            egui::pos2(rect.left() + pad, rect.center().y - 10.0),
+            egui::pos2(rect.left() + 20.0, rect.center().y - 12.0),
             if loading {
                 "正在读取文件…"
             } else {
                 "没有可导入的文件"
             },
-            egui::FontId::proportional(15.0),
+            egui::FontId::proportional(16.0),
             p.on_page,
             egui::Align2::LEFT_CENTER,
         );
         ui.painter().text(
-            egui::pos2(rect.left() + pad, rect.center().y + 12.0),
+            egui::pos2(rect.left() + 20.0, rect.center().y + 14.0),
             egui::Align2::LEFT_CENTER,
             if loading {
                 "稍候即可看到 Download/sb4a"
@@ -4131,21 +4570,56 @@ fn exports_card(
         );
         return;
     }
-    for file in files {
-        let subtitle = format!("{} · 点击导入", fmt_bytes(file.bytes));
-        link_row(
-            ui,
-            p,
-            enabled,
-            &format!("export-file-{}", file.name),
-            &file.name,
-            &subtitle,
-            p.on_page_variant,
-            draw_import_glyph,
-            UiAction::ImportFile(file.name.clone()),
-            action,
+    let rows = files.len();
+    let group = list_surface(ui, p, rows, 64.0);
+    for (index, file) in files.iter().enumerate() {
+        row_divider(ui, p, group, index, 64.0);
+        let row = list_row_rect(group, index, 64.0);
+        let response = ui.interact(
+            row,
+            ui.scope_id().with(("export-file", file.name.as_str())),
+            if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
         );
-        ui.add_space(10.0);
+        if enabled {
+            row_press(ui, p, row, index, rows, &response);
+        }
+        let center = egui::pos2(row.left() + 16.0 + 18.0, row.center().y);
+        ui.painter().circle_filled(center, 18.0, p.tone);
+        draw_import_glyph(
+            ui.painter(),
+            egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
+            p.on_page_variant,
+        );
+        let text_x = row.left() + 16.0 + 36.0 + 12.0;
+        let max_width = (row.right() - 16.0 - 24.0 - text_x).max(80.0);
+        let name = middle_clip(ui, &file.name, max_width, 15.0);
+        text_semibold(
+            ui.painter(),
+            egui::pos2(text_x, row.center().y - 9.0),
+            &name,
+            egui::FontId::proportional(15.0),
+            p.on_page,
+            egui::Align2::LEFT_CENTER,
+        );
+        ui.painter().text(
+            egui::pos2(text_x, row.center().y + 11.0),
+            egui::Align2::LEFT_CENTER,
+            format!("{} · 点按导入", fmt_bytes(file.bytes)),
+            egui::FontId::proportional(12.0),
+            p.on_page_variant,
+        );
+        draw_chevron(
+            ui.painter(),
+            egui::pos2(row.right() - 18.0, row.center().y),
+            p.on_page_variant,
+        );
+        if enabled && response.clicked() {
+            *action = Some(UiAction::ImportFile(file.name.clone()));
+        }
     }
 }
 
@@ -4168,21 +4642,26 @@ fn action_button(
         },
     );
     let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
     let fill = if !enabled {
         p.tone2.gamma_multiply(0.6)
     } else if primary {
-        if hovered {
+        if pressed {
+            mix(p.primary, p.on_primary, 0.14)
+        } else if hovered {
             mix(p.primary, p.on_primary, 0.08)
         } else {
             p.primary
         }
+    } else if pressed {
+        mix(p.tone, p.on_page, 0.12)
     } else if hovered {
-        mix(p.tone2, p.on_page, 0.06)
+        mix(p.tone, p.on_page, 0.06)
     } else {
-        p.tone2
+        p.tone
     };
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(RADIUS), fill);
+        .rect_filled(rect, egui::CornerRadius::same(24), fill);
     let ink = if !enabled {
         p.on_page_variant.gamma_multiply(0.38)
     } else if primary {
@@ -4194,7 +4673,7 @@ fn action_button(
         ui.painter(),
         rect.center(),
         label,
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(14.0),
         ink,
         egui::Align2::CENTER_CENTER,
     );
@@ -4214,21 +4693,75 @@ fn profiles_page(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             if let Some(err) = error {
                 error_banner(ui, p, err);
-                ui.add_space(14.0);
+                ui.add_space(12.0);
             } else if let Some(notice) = notice {
                 success_banner(ui, p, notice);
+                ui.add_space(12.0);
+            }
+
+            let (buttons, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+            let gap = 10.0;
+            let import_width = (buttons.width() * 0.58).round();
+            let import_rect =
+                egui::Rect::from_min_size(buttons.min, egui::vec2(import_width, buttons.height()));
+            let export_rect = egui::Rect::from_min_size(
+                egui::pos2(buttons.left() + import_width + gap, buttons.top()),
+                egui::vec2(buttons.width() - import_width - gap, buttons.height()),
+            );
+            if action_button(
+                ui,
+                p,
+                import_rect,
+                "导入配置",
+                true,
+                enabled,
+                "profiles-import",
+            )
+            .clicked()
+            {
+                *action = Some(UiAction::OpenImport);
+            }
+            if action_button(
+                ui,
+                p,
+                export_rect,
+                "导出配置",
+                false,
+                enabled && !profiles.is_empty(),
+                "profiles-export",
+            )
+            .clicked()
+            {
+                *action = Some(UiAction::ExportConfig);
+            }
+            if !profiles.is_empty() {
+                ui.painter().text(
+                    egui::pos2(buttons.left() + import_width + gap, buttons.bottom() + 12.0),
+                    egui::Align2::LEFT_CENTER,
+                    "导出文件含节点密码",
+                    egui::FontId::proportional(11.0),
+                    p.on_page_variant,
+                );
+                ui.add_space(28.0);
+            } else {
                 ui.add_space(14.0);
             }
+
             if profiles.is_empty() {
                 profiles_empty(ui, p, loading);
                 ui.add_space(14.0);
             } else {
-                for profile in profiles {
-                    profile_row(ui, p, enabled, profile, action);
-                    ui.add_space(14.0);
+                section_header(ui, p, &format!("本机配置 · {}", profiles.len()));
+                let rows = profiles.len();
+                let group = list_surface(ui, p, rows, 72.0);
+                for (index, profile) in profiles.iter().enumerate() {
+                    row_divider(ui, p, group, index, 72.0);
+                    let row = list_row_rect(group, index, 72.0);
+                    profile_row(ui, p, row, index, rows, enabled, profile, action);
                 }
             }
             ui.add_space(24.0);
@@ -4245,22 +4778,21 @@ fn subscriptions_page(
     action: &mut Option<UiAction>,
 ) {
     if subscriptions.is_empty() {
-        let rect = card(ui, p, 116.0);
-        let pad = 18.0;
+        let rect = list_surface(ui, p, 1, 132.0);
         text_semibold(
             ui.painter(),
-            egui::pos2(rect.left() + pad, rect.top() + 38.0),
+            egui::pos2(rect.left() + 20.0, rect.top() + 44.0),
             if loading {
                 "正在读取订阅…"
             } else {
                 "还没有订阅"
             },
-            egui::FontId::proportional(15.0),
+            egui::FontId::proportional(16.0),
             p.on_page,
             egui::Align2::LEFT_CENTER,
         );
         ui.painter().text(
-            egui::pos2(rect.left() + pad, rect.top() + 66.0),
+            egui::pos2(rect.left() + 20.0, rect.top() + 72.0),
             egui::Align2::LEFT_CENTER,
             if loading {
                 "稍候即可看到订阅列表"
@@ -4290,22 +4822,28 @@ fn subscriptions_page(
         {
             *action = Some(UiAction::UpdateAllSubs);
         }
-        ui.add_space(14.0);
+        ui.add_space(12.0);
     }
-    for sub in subscriptions {
-        subscription_row(ui, p, sub, enabled, action);
-        ui.add_space(14.0);
+    section_header(ui, p, &format!("订阅源 · {}", subscriptions.len()));
+    let rows = subscriptions.len();
+    let group = list_surface(ui, p, rows, 72.0);
+    for (index, sub) in subscriptions.iter().enumerate() {
+        row_divider(ui, p, group, index, 72.0);
+        let row = list_row_rect(group, index, 72.0);
+        subscription_row(ui, p, row, index, rows, sub, enabled, action);
     }
 }
 
 fn subscription_row(
     ui: &mut egui::Ui,
     p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
     sub: &Subscription,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 92.0);
     let response = ui.interact(
         rect,
         ui.scope_id().with(("sub-row", sub.name.as_str())),
@@ -4315,25 +4853,20 @@ fn subscription_row(
             egui::Sense::hover()
         },
     );
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(RADIUS),
-            with_alpha(p.on_page, if p.dark { 5 } else { 4 }),
-        );
+    if enabled {
+        row_press(ui, p, rect, index, rows, &response);
     }
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    ui.painter().circle_filled(badge_center, 24.0, p.tone2);
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
     draw_link_glyph(
         ui.painter(),
-        egui::Rect::from_center_size(badge_center, egui::vec2(20.0, 20.0)),
+        egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
         p.on_page_variant,
     );
-    let text_x = rect.left() + pad + 48.0 + 12.0;
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
     let right_space = if sub.active { 52.0 + 10.0 } else { 0.0 };
-    let max_width = (rect.right() - pad - 24.0 - right_space - text_x).max(80.0);
-    let (name, font) = fit_text(ui, &display_tag(&sub.name), 16.0, 13.0, max_width);
+    let max_width = (rect.right() - 16.0 - 24.0 - right_space - text_x).max(80.0);
+    let (name, font) = fit_text(ui, &display_tag(&sub.name), 15.0, 12.0, max_width);
     text_semibold(
         ui.painter(),
         egui::pos2(text_x, rect.center().y - 10.0),
@@ -4352,9 +4885,9 @@ fn subscription_row(
             p.on_page_variant,
         )
     };
-    let (subtitle, sub_font) = fit_text(ui, &subtitle, 12.0, 10.5, max_width);
+    let (subtitle, sub_font) = fit_text(ui, &subtitle, 12.0, 10.0, max_width);
     ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
+        egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
         sub_font,
@@ -4362,11 +4895,11 @@ fn subscription_row(
     );
     if sub.active {
         let pill = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - pad - 24.0 - 52.0, rect.center().y - 12.0),
+            egui::pos2(rect.right() - 16.0 - 24.0 - 52.0, rect.center().y - 12.0),
             egui::vec2(52.0, 24.0),
         );
         ui.painter()
-            .rect_filled(pill, egui::CornerRadius::same(RADIUS), p.ok_container);
+            .rect_filled(pill, egui::CornerRadius::same(12), p.ok_container);
         ui.painter().text(
             pill.center(),
             egui::Align2::CENTER_CENTER,
@@ -4377,7 +4910,7 @@ fn subscription_row(
     }
     draw_chevron(
         ui.painter(),
-        egui::pos2(rect.right() - pad - 10.0, rect.center().y),
+        egui::pos2(rect.right() - 18.0, rect.center().y),
         p.on_page_variant,
     );
     if enabled && response.clicked() {
@@ -4394,13 +4927,15 @@ fn subscription_detail_page(
     updating: bool,
     action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 104.0);
-    let pad = 18.0;
-    let max_width = rect.width() - pad * 2.0 - 64.0;
-    let (name, font) = fit_text(ui, &display_tag(&sub.name), 20.0, 14.0, max_width);
+    let (header, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 104.0),
+        egui::Sense::hover(),
+    );
+    let max_width = header.width() - 64.0;
+    let (name, font) = fit_text(ui, &display_tag(&sub.name), 24.0, 16.0, max_width);
     text_semibold(
         ui.painter(),
-        egui::pos2(rect.left() + pad, rect.top() + 38.0),
+        egui::pos2(header.left(), header.top() + 34.0),
         &name,
         font,
         p.on_page,
@@ -4415,12 +4950,12 @@ fn subscription_detail_page(
     let (meta, meta_font) = fit_text(
         ui,
         &format!("{template} 模板 · {source}"),
-        12.0,
+        13.0,
         10.0,
-        rect.width() - pad * 2.0,
+        header.width(),
     );
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 68.0),
+        egui::pos2(header.left(), header.top() + 66.0),
         egui::Align2::LEFT_CENTER,
         meta,
         meta_font,
@@ -4428,11 +4963,11 @@ fn subscription_detail_page(
     );
     if sub.active {
         let pill = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - pad - 52.0, rect.top() + 26.0),
+            egui::pos2(header.right() - 52.0, header.top() + 22.0),
             egui::vec2(52.0, 24.0),
         );
         ui.painter()
-            .rect_filled(pill, egui::CornerRadius::same(RADIUS), p.ok_container);
+            .rect_filled(pill, egui::CornerRadius::same(12), p.ok_container);
         ui.painter().text(
             pill.center(),
             egui::Align2::CENTER_CENTER,
@@ -4441,44 +4976,42 @@ fn subscription_detail_page(
             p.on_ok_container,
         );
     }
-    ui.add_space(14.0);
+    ui.add_space(4.0);
 
-    let info = card(ui, p, 148.0);
-    let left = info.left() + pad;
-    let label_x = left;
-    let value_x = left + 64.0;
-    let mut y = info.top() + 28.0;
+    const ROW: f32 = 52.0;
+    let info = list_surface(ui, p, 4, ROW);
     let rows = [
         ("节点", format!("{}", sub.nodes)),
         ("更新", updated_ago(sub.updated_at)),
         ("流量", sub_traffic(sub.userinfo.as_ref())),
         ("到期", sub_expiry(sub.userinfo.as_ref())),
     ];
-    for (label, value) in rows {
+    for (index, (label, value)) in rows.into_iter().enumerate() {
+        row_divider(ui, p, info, index, ROW);
+        let row = list_row_rect(info, index, ROW);
         ui.painter().text(
-            egui::pos2(label_x, y),
+            egui::pos2(row.left() + 16.0, row.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(14.0),
             p.on_page_variant,
         );
         let (value, font) = fit_text(
             ui,
             &value,
-            13.0,
+            14.0,
             11.0,
-            (info.right() - pad - value_x).max(80.0),
+            (row.width() - 32.0 - 64.0).max(80.0),
         );
         ui.painter().text(
-            egui::pos2(value_x, y),
-            egui::Align2::LEFT_CENTER,
+            egui::pos2(row.right() - 16.0, row.center().y),
+            egui::Align2::RIGHT_CENTER,
             value,
             font,
             p.on_page,
         );
-        y += 28.0;
     }
-    ui.add_space(14.0);
+    ui.add_space(16.0);
 
     if full_button(
         ui,
@@ -4517,11 +5050,11 @@ fn subscription_detail_page(
     } else {
         "删除订阅"
     };
-    if full_button(
+    if danger_button(
         ui,
         p,
         delete_label,
-        false,
+        confirm_remove,
         enabled && !updating,
         "sub-remove",
     )
@@ -4530,7 +5063,7 @@ fn subscription_detail_page(
         *action = Some(if confirm_remove {
             UiAction::RemoveSub(sub.name.clone())
         } else {
-            UiAction::ConfirmRemoveSub(sub.name.clone())
+            UiAction::ConfirmRemoveSub
         });
     }
 }
@@ -4543,8 +5076,8 @@ fn subscription_add_page(
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 300.0);
-    let pad = 18.0;
+    let rect = card(ui, p, 316.0);
+    let pad = 20.0;
     let field_width = rect.width() - pad * 2.0;
     fn sub_text_edit<'a>(
         text: &'a mut String,
@@ -4554,44 +5087,44 @@ fn subscription_add_page(
         egui::TextEdit::singleline(text)
             .font(egui::FontId::proportional(14.0))
             .text_color(color)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 12)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(14, 14)))
             .align(egui::Align2::LEFT_CENTER)
             .hint_text(hint)
             .desired_width(f32::INFINITY)
     }
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 28.0),
+        egui::pos2(rect.left() + pad, rect.top() + 30.0),
         egui::Align2::LEFT_CENTER,
         "订阅名称",
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         p.on_page_variant,
     );
     let name_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + pad, rect.top() + 42.0),
-        egui::vec2(field_width, 48.0),
+        egui::pos2(rect.left() + pad, rect.top() + 44.0),
+        egui::vec2(field_width, 52.0),
     );
     ui.painter()
-        .rect_filled(name_rect, egui::CornerRadius::same(RADIUS), p.tone2);
+        .rect_filled(name_rect, egui::CornerRadius::same(12), p.tone2);
     ui.put(name_rect, sub_text_edit(name, "例如：我的机场", p.on_page));
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 116.0),
+        egui::pos2(rect.left() + pad, rect.top() + 120.0),
         egui::Align2::LEFT_CENTER,
         "订阅链接",
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         p.on_page_variant,
     );
     let url_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + pad, rect.top() + 130.0),
-        egui::vec2(field_width, 48.0),
+        egui::pos2(rect.left() + pad, rect.top() + 134.0),
+        egui::vec2(field_width, 52.0),
     );
     ui.painter()
-        .rect_filled(url_rect, egui::CornerRadius::same(RADIUS), p.tone2);
+        .rect_filled(url_rect, egui::CornerRadius::same(12), p.tone2);
     ui.put(
         url_rect,
         sub_text_edit(url, "https://example.com/sub?token=…", p.on_page),
     );
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 208.0),
+        egui::pos2(rect.left() + pad, rect.top() + 214.0),
         egui::Align2::LEFT_CENTER,
         "链接通常包含令牌，只保存在本机，不会上传。",
         egui::FontId::proportional(12.0),
@@ -4639,6 +5172,49 @@ fn full_button(
     action_button(ui, p, rect, label, primary, enabled, id)
 }
 
+fn danger_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    armed: bool,
+    enabled: bool,
+    _id: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 48.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let pressed = enabled && response.is_pointer_button_down_on();
+    if armed || pressed {
+        let fill = if !enabled {
+            p.tone2.gamma_multiply(0.6)
+        } else if pressed {
+            mix(p.error_container, p.on_error_container, 0.08)
+        } else {
+            p.error_container
+        };
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(24), fill);
+    }
+    text_semibold(
+        ui.painter(),
+        rect.center(),
+        label,
+        egui::FontId::proportional(14.0),
+        if enabled {
+            if armed { p.on_error_container } else { p.error }
+        } else {
+            p.error.gamma_multiply(0.38)
+        },
+        egui::Align2::CENTER_CENTER,
+    );
+    response
+}
+
 fn nodes_page(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -4648,58 +5224,93 @@ fn nodes_page(
     error: Option<&str>,
     loading: bool,
     testing: bool,
+    expanded: bool,
+    enabled: bool,
     action: &mut Option<UiAction>,
 ) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             if let Some(err) = error {
                 error_banner(ui, p, err);
-                ui.add_space(14.0);
+                ui.add_space(12.0);
             }
-            for group in groups {
-                group_row(ui, p, group, action);
-                ui.add_space(14.0);
+            if !nodes.is_empty() && delays.is_empty() && !testing {
+                if full_button(ui, p, "开始测速", false, enabled, "nodes-test").clicked() {
+                    *action = Some(UiAction::TestNodes);
+                }
+                ui.add_space(12.0);
+            }
+            if !groups.is_empty() {
+                let has_toggle = groups.len() > 3;
+                let title = format!("代理组 · {}", groups.len());
+                if has_toggle {
+                    section_header_toggle(ui, p, &title, expanded, action);
+                } else {
+                    section_header(ui, p, &title);
+                }
+                let shown = if expanded {
+                    groups.len()
+                } else {
+                    groups.len().min(3)
+                };
+                let rows = shown;
+                let group_rect = list_surface(ui, p, rows, 72.0);
+                for (index, group) in groups.iter().take(shown).enumerate() {
+                    row_divider(ui, p, group_rect, index, 72.0);
+                    let row = list_row_rect(group_rect, index, 72.0);
+                    group_row(ui, p, row, index, rows, group, action);
+                }
+                ui.add_space(16.0);
             }
             if nodes.is_empty() {
                 nodes_empty(ui, p, loading);
                 ui.add_space(14.0);
             } else {
-                for node in nodes {
-                    node_row(ui, p, node, delays.get(&node.tag).copied(), testing);
-                    ui.add_space(14.0);
+                section_header_note(
+                    ui,
+                    p,
+                    &format!("节点 · {}", nodes.len()),
+                    "切换节点请点按代理组",
+                );
+                let rows = nodes.len();
+                let group_rect = list_surface(ui, p, rows, 64.0);
+                for (index, node) in nodes.iter().enumerate() {
+                    row_divider(ui, p, group_rect, index, 64.0);
+                    let row = list_row_rect(group_rect, index, 64.0);
+                    node_row(ui, p, row, node, delays.get(&node.tag).copied(), testing);
                 }
             }
-            ui.add_space(10.0);
+            ui.add_space(24.0);
         });
 }
 
-fn group_row(ui: &mut egui::Ui, p: &Palette, group: &Group, action: &mut Option<UiAction>) {
-    let rect = card(ui, p, 92.0);
+fn group_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
+    group: &Group,
+    action: &mut Option<UiAction>,
+) {
     let response = ui.interact(
         rect,
         ui.scope_id().with(("group-row", group.tag.as_str())),
         egui::Sense::click(),
     );
-    if response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(RADIUS),
-            with_alpha(p.on_page, if p.dark { 5 } else { 4 }),
-        );
-    }
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    ui.painter().circle_filled(badge_center, 24.0, p.tone2);
+    row_press(ui, p, rect, index, rows, &response);
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
     draw_group_glyph(
         ui.painter(),
-        egui::Rect::from_center_size(badge_center, egui::vec2(20.0, 20.0)),
+        egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
         p.on_page_variant,
     );
-    let text_x = rect.left() + pad + 60.0;
-    let max_width = (rect.width() - (text_x - rect.left()) - pad - 30.0).max(80.0);
-    let (tag, font) = fit_text(ui, &display_tag(&group.tag), 16.0, 13.0, max_width);
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
+    let max_width = (rect.width() - (text_x - rect.left()) - 16.0 - 24.0).max(80.0);
+    let (tag, font) = fit_text(ui, &display_tag(&group.tag), 15.0, 12.0, max_width);
     text_semibold(
         ui.painter(),
         egui::pos2(text_x, rect.center().y - 10.0),
@@ -4713,9 +5324,9 @@ fn group_row(ui: &mut egui::Ui, p: &Palette, group: &Group, action: &mut Option<
     } else {
         format!("自动选择：{}", display_tag(&group.now))
     };
-    let (subtitle, sub_font) = fit_text(ui, &subtitle, 12.0, 10.5, max_width);
+    let (subtitle, sub_font) = fit_text(ui, &subtitle, 12.0, 10.0, max_width);
     ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
+        egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
         sub_font,
@@ -4723,7 +5334,7 @@ fn group_row(ui: &mut egui::Ui, p: &Palette, group: &Group, action: &mut Option<
     );
     draw_chevron(
         ui.painter(),
-        egui::pos2(rect.right() - pad - 10.0, rect.center().y),
+        egui::pos2(rect.right() - 18.0, rect.center().y),
         p.on_page_variant,
     );
     if response.clicked() {
@@ -4745,54 +5356,62 @@ fn group_page(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             if let Some(err) = error {
                 error_banner(ui, p, err);
-                ui.add_space(14.0);
+                ui.add_space(12.0);
             }
             group_header(ui, p, group);
-            ui.add_space(14.0);
+            ui.add_space(8.0);
             if group.all.is_empty() {
                 group_empty(ui, p);
                 ui.add_space(14.0);
             } else {
-                for member in &group.all {
+                section_header(ui, p, &format!("成员 · {}", group.all.len()));
+                let rows = group.all.len();
+                let group_rect = list_surface(ui, p, rows, 64.0);
+                for (index, member) in group.all.iter().enumerate() {
                     let node = nodes.iter().find(|node| &node.tag == member);
+                    let concrete = node.is_some();
                     let meta = node
                         .map(|node| format!("{} · {}:{}", node.kind, node.server, node.port))
                         .unwrap_or_else(|| "代理组".to_owned());
+                    row_divider(ui, p, group_rect, index, 64.0);
+                    let row = list_row_rect(group_rect, index, 64.0);
                     member_row(
                         ui,
                         p,
+                        row,
+                        index,
+                        rows,
                         group,
                         member,
                         &meta,
+                        concrete,
                         delays.get(member).copied(),
                         group.now == *member,
                         testing,
                         enabled,
                         action,
                     );
-                    ui.add_space(14.0);
                 }
             }
-            ui.add_space(10.0);
+            ui.add_space(24.0);
         });
 }
 
 fn group_empty(ui: &mut egui::Ui, p: &Palette) {
-    let rect = card(ui, p, 116.0);
-    let pad = 18.0;
+    let rect = list_surface(ui, p, 1, 132.0);
     text_semibold(
         ui.painter(),
-        egui::pos2(rect.left() + pad, rect.top() + 38.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 44.0),
         "这个组没有成员",
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(16.0),
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 66.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 72.0),
         egui::Align2::LEFT_CENTER,
         "检查配置里的 selector / urltest",
         egui::FontId::proportional(12.0),
@@ -4801,27 +5420,27 @@ fn group_empty(ui: &mut egui::Ui, p: &Palette) {
 }
 
 fn group_header(ui: &mut egui::Ui, p: &Palette, group: &Group) {
-    let rect = card(ui, p, 84.0);
-    let pad = 18.0;
-    let max_width = rect.width() - pad * 2.0;
-    let (tag, font) = fit_text(ui, &display_tag(&group.tag), 18.0, 13.0, max_width);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.0), egui::Sense::hover());
+    let max_width = rect.width();
+    let (tag, font) = fit_text(ui, &display_tag(&group.tag), 22.0, 15.0, max_width);
     text_semibold(
         ui.painter(),
-        egui::pos2(rect.left() + pad, rect.center().y - 11.0),
+        egui::pos2(rect.left(), rect.top() + 28.0),
         &tag,
         font,
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.center().y + 13.0),
+        egui::pos2(rect.left(), rect.top() + 58.0),
         egui::Align2::LEFT_CENTER,
         if group.selectable {
             "手动选择"
         } else {
             "自动选择，只读"
         },
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(13.0),
         p.on_page_variant,
     );
 }
@@ -4830,16 +5449,19 @@ fn group_header(ui: &mut egui::Ui, p: &Palette, group: &Group) {
 fn member_row(
     ui: &mut egui::Ui,
     p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
     group: &Group,
     member: &str,
     meta: &str,
+    concrete: bool,
     delay: Option<Option<u64>>,
     current: bool,
     testing: bool,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 84.0);
     let clickable = group.selectable && !current && enabled;
     let response = ui.interact(
         rect,
@@ -4850,17 +5472,12 @@ fn member_row(
             egui::Sense::hover()
         },
     );
-    if clickable && response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(RADIUS),
-            with_alpha(p.on_page, if p.dark { 5 } else { 4 }),
-        );
+    if clickable {
+        row_press(ui, p, rect, index, rows, &response);
     }
-    let pad = 16.0;
     let right_width = 88.0;
-    let text_x = rect.left() + pad;
-    let max_width = (rect.width() - pad * 2.0 - right_width).max(80.0);
+    let text_x = rect.left() + 16.0;
+    let max_width = (rect.width() - 32.0 - right_width).max(80.0);
     let (label, font) = fit_text(ui, &display_tag(member), 15.0, 12.0, max_width);
     text_semibold(
         ui.painter(),
@@ -4870,7 +5487,7 @@ fn member_row(
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
-    let (meta, meta_font) = fit_text(ui, meta, 11.5, 10.0, max_width);
+    let (meta, meta_font) = fit_text(ui, meta, 11.0, 9.5, max_width);
     ui.painter().text(
         egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
@@ -4878,14 +5495,14 @@ fn member_row(
         meta_font,
         p.on_page_variant,
     );
-    let right = rect.right() - pad;
+    let right = rect.right() - 16.0;
     if current {
         let pill = egui::Rect::from_min_size(
             egui::pos2(right - 52.0, rect.center().y - 12.0),
             egui::vec2(52.0, 24.0),
         );
         ui.painter()
-            .rect_filled(pill, egui::CornerRadius::same(RADIUS), p.ok_container);
+            .rect_filled(pill, egui::CornerRadius::same(12), p.ok_container);
         ui.painter().text(
             pill.center(),
             egui::Align2::CENTER_CENTER,
@@ -4894,36 +5511,38 @@ fn member_row(
             p.on_ok_container,
         );
     } else {
-        let (label, color) = match delay {
-            Some(Some(ms)) => (
-                format!("{ms} ms"),
-                if ms < 300 {
-                    p.primary
-                } else if ms < 1000 {
-                    p.warn
-                } else {
-                    p.error
-                },
-            ),
-            Some(None) => ("超时".to_owned(), p.error),
-            None if testing => ("测速中…".to_owned(), p.on_page_variant),
-            None => ("—".to_owned(), p.on_page_variant),
-        };
         let two_lines = group.selectable && clickable;
-        ui.painter().text(
-            egui::pos2(
-                right,
-                if two_lines {
-                    rect.center().y - 9.0
-                } else {
-                    rect.center().y
-                },
-            ),
-            egui::Align2::RIGHT_CENTER,
-            &label,
-            font_for(&label, 14.0),
-            color,
-        );
+        if concrete {
+            let (label, color) = match delay {
+                Some(Some(ms)) => (
+                    format!("{ms} ms"),
+                    if ms < 300 {
+                        p.primary
+                    } else if ms < 1000 {
+                        p.warn
+                    } else {
+                        p.error
+                    },
+                ),
+                Some(None) => ("超时".to_owned(), p.error),
+                None if testing => ("测速中…".to_owned(), p.on_page_variant),
+                None => ("—".to_owned(), p.on_page_variant),
+            };
+            ui.painter().text(
+                egui::pos2(
+                    right,
+                    if two_lines {
+                        rect.center().y - 9.0
+                    } else {
+                        rect.center().y
+                    },
+                ),
+                egui::Align2::RIGHT_CENTER,
+                &label,
+                font_for(&label, 14.0),
+                color,
+            );
+        }
         if two_lines {
             ui.painter().text(
                 egui::pos2(right, rect.center().y + 11.0),
@@ -4960,22 +5579,21 @@ fn draw_group_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Colo
 }
 
 fn nodes_empty(ui: &mut egui::Ui, p: &Palette, loading: bool) {
-    let rect = card(ui, p, 116.0);
-    let pad = 18.0;
+    let rect = list_surface(ui, p, 1, 132.0);
     text_semibold(
         ui.painter(),
-        egui::pos2(rect.left() + pad, rect.top() + 38.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 44.0),
         if loading {
             "正在读取节点…"
         } else {
             "当前配置没有可测速的节点"
         },
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(16.0),
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 66.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 72.0),
         egui::Align2::LEFT_CENTER,
         if loading {
             "稍候即可看到节点列表"
@@ -4990,15 +5608,14 @@ fn nodes_empty(ui: &mut egui::Ui, p: &Palette, loading: bool) {
 fn node_row(
     ui: &mut egui::Ui,
     p: &Palette,
+    rect: egui::Rect,
     node: &Node,
     delay: Option<Option<u64>>,
     testing: bool,
 ) {
-    let rect = card(ui, p, 84.0);
-    let pad = 16.0;
-    let text_x = rect.left() + pad;
+    let text_x = rect.left() + 16.0;
     let right_width = 84.0;
-    let max_width = (rect.width() - pad * 2.0 - right_width).max(80.0);
+    let max_width = (rect.width() - 32.0 - right_width).max(80.0);
     let (tag, font) = fit_text(ui, &display_tag(&node.tag), 15.0, 12.0, max_width);
     text_semibold(
         ui.painter(),
@@ -5009,7 +5626,7 @@ fn node_row(
         egui::Align2::LEFT_CENTER,
     );
     let meta = format!("{} · {}:{}", node.kind, node.server, node.port);
-    let (meta, meta_font) = fit_text(ui, &meta, 11.5, 10.0, max_width);
+    let (meta, meta_font) = fit_text(ui, &meta, 11.0, 9.5, max_width);
     ui.painter().text(
         egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
@@ -5033,26 +5650,12 @@ fn node_row(
         None => ("—".to_owned(), p.on_page_variant),
     };
     ui.painter().text(
-        egui::pos2(rect.right() - pad, rect.center().y),
+        egui::pos2(rect.right() - 16.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         &label,
-        font_for(&label, 15.0),
+        font_for(&label, 14.0),
         color,
     );
-}
-
-fn draw_latency_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let stroke = egui::Stroke::new(1.7, color);
-    for (index, height) in [5.0, 9.5, 14.0].into_iter().enumerate() {
-        let x = rect.left() + 4.0 + index as f32 * 5.0;
-        painter.line_segment(
-            [
-                egui::pos2(x, rect.bottom() - 2.0),
-                egui::pos2(x, rect.bottom() - 2.0 - height),
-            ],
-            stroke,
-        );
-    }
 }
 
 fn draw_link_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
@@ -5072,27 +5675,26 @@ fn draw_link_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color
 }
 
 fn profiles_empty(ui: &mut egui::Ui, p: &Palette, loading: bool) {
-    let rect = card(ui, p, 116.0);
-    let pad = 18.0;
+    let rect = list_surface(ui, p, 1, 132.0);
     text_semibold(
         ui.painter(),
-        egui::pos2(rect.left() + pad, rect.top() + 38.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 44.0),
         if loading {
             "正在读取配置…"
         } else {
             "还没有配置"
         },
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(16.0),
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + pad, rect.top() + 66.0),
+        egui::pos2(rect.left() + 20.0, rect.top() + 72.0),
         egui::Align2::LEFT_CENTER,
         if loading {
             "稍候即可看到本机的配置列表"
         } else {
-            "点右上角菜单导入第一份配置"
+            "从剪贴板或 Download/sb4a 导入第一份配置"
         },
         egui::FontId::proportional(12.0),
         p.on_page_variant,
@@ -5102,11 +5704,13 @@ fn profiles_empty(ui: &mut egui::Ui, p: &Palette, loading: bool) {
 fn profile_row(
     ui: &mut egui::Ui,
     p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
     enabled: bool,
     profile: &Profile,
     action: &mut Option<UiAction>,
 ) {
-    let rect = card(ui, p, 92.0);
     let clickable = enabled && !profile.active;
     let response = ui.interact(
         rect,
@@ -5118,16 +5722,11 @@ fn profile_row(
             egui::Sense::hover()
         },
     );
-    if clickable && response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(RADIUS),
-            with_alpha(p.on_page, if p.dark { 5 } else { 4 }),
-        );
+    if clickable {
+        row_press(ui, p, rect, index, rows, &response);
     }
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    ui.painter().circle_filled(badge_center, 24.0, p.tone2);
+    let center = egui::pos2(rect.left() + 16.0 + 18.0, rect.center().y);
+    ui.painter().circle_filled(center, 18.0, p.tone);
     let glyph_color = if profile.active {
         p.primary
     } else if enabled {
@@ -5137,13 +5736,13 @@ fn profile_row(
     };
     draw_profile_glyph(
         ui.painter(),
-        egui::Rect::from_center_size(badge_center, egui::vec2(20.0, 20.0)),
+        egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0)),
         glyph_color,
     );
-    let text_x = rect.left() + pad + 60.0;
+    let text_x = rect.left() + 16.0 + 36.0 + 12.0;
     let pill_width = if profile.active { 52.0 } else { 36.0 };
-    let max_width = (rect.right() - pad - pill_width - 12.0 - text_x).max(60.0);
-    let (name, font) = fit_text(ui, &display_tag(&profile.name), 16.0, 13.0, max_width);
+    let max_width = (rect.right() - 16.0 - pill_width - 12.0 - text_x).max(60.0);
+    let (name, font) = fit_text(ui, &display_tag(&profile.name), 15.0, 12.0, max_width);
     let ink = if enabled || profile.active {
         p.on_page
     } else {
@@ -5158,12 +5757,12 @@ fn profile_row(
         egui::Align2::LEFT_CENTER,
     );
     ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
+        egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
         if profile.active {
             "正在使用"
         } else {
-            "点击切换"
+            "点按切换"
         },
         egui::FontId::proportional(12.0),
         if enabled || profile.active {
@@ -5173,12 +5772,12 @@ fn profile_row(
         },
     );
     let pill_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - pad - pill_width, rect.center().y - 12.0),
+        egui::pos2(rect.right() - 16.0 - pill_width, rect.center().y - 12.0),
         egui::vec2(pill_width, 24.0),
     );
     if profile.active {
         ui.painter()
-            .rect_filled(pill_rect, egui::CornerRadius::same(RADIUS), p.ok_container);
+            .rect_filled(pill_rect, egui::CornerRadius::same(12), p.ok_container);
         ui.painter().text(
             pill_rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -5202,43 +5801,6 @@ fn profile_row(
     if clickable && response.clicked() {
         *action = Some(UiAction::UseProfile(profile.revision.clone()));
     }
-}
-
-fn about_card(ui: &mut egui::Ui, p: &Palette) {
-    let rect = card(ui, p, 92.0);
-    let pad = 16.0;
-    let badge_center = egui::pos2(rect.left() + pad + 24.0, rect.center().y);
-    dodecagon(ui.painter(), badge_center, 24.0, p.primary);
-    draw_play_pause(
-        ui.painter(),
-        badge_center + egui::vec2(1.0, 0.0),
-        13.0,
-        p.on_primary,
-        0.0,
-    );
-    let text_x = rect.left() + pad + 48.0 + 12.0;
-    text_semibold(
-        ui.painter(),
-        egui::pos2(text_x, rect.center().y - 10.0),
-        "sb4a",
-        egui::FontId::proportional(16.0),
-        p.on_page,
-        egui::Align2::LEFT_CENTER,
-    );
-    ui.painter().text(
-        egui::pos2(text_x, rect.center().y + 12.0),
-        egui::Align2::LEFT_CENTER,
-        format!("Android 管理端 v{} · GPL-3.0", env!("CARGO_PKG_VERSION")),
-        egui::FontId::proportional(11.0),
-        p.on_page_variant,
-    );
-    ui.painter().text(
-        egui::pos2(rect.right() - pad, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        "sing-box",
-        font_for("sing-box", 11.0),
-        p.on_page_variant,
-    );
 }
 
 fn draw_dashboard_icon(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
@@ -5267,7 +5829,68 @@ fn draw_settings_icon(painter: &egui::Painter, center: egui::Pos2, color: egui::
     }
 }
 
-fn nav_dock(
+fn manage_segments(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    selected: ManageSection,
+    enabled: bool,
+    action: &mut Option<UiAction>,
+) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(24), p.tone);
+    let inner = rect.shrink(4.0);
+    let tabs = [
+        ManageSection::Profiles,
+        ManageSection::Subscriptions,
+        ManageSection::Nodes,
+    ];
+    let cell_width = inner.width() / tabs.len() as f32;
+    for (index, item) in tabs.into_iter().enumerate() {
+        let cell = egui::Rect::from_min_size(
+            egui::pos2(inner.left() + index as f32 * cell_width, inner.top()),
+            egui::vec2(cell_width, inner.height()),
+        );
+        let response = ui.interact(
+            egui::Rect::from_min_max(
+                egui::pos2(cell.left(), rect.top()),
+                egui::pos2(cell.right(), rect.bottom()),
+            ),
+            ui.scope_id().with(("manage-segment", index)),
+            if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        let on = item == selected;
+        if on {
+            ui.painter()
+                .rect_filled(cell, egui::CornerRadius::same(20), p.ok_container);
+        }
+        let color = if !enabled {
+            p.on_page_variant.gamma_multiply(0.38)
+        } else if on {
+            p.on_ok_container
+        } else {
+            p.on_page_variant
+        };
+        text_semibold(
+            ui.painter(),
+            cell.center(),
+            item.title(),
+            egui::FontId::proportional(14.0),
+            color,
+            egui::Align2::CENTER_CENTER,
+        );
+        if enabled && response.clicked() {
+            *action = Some(UiAction::Section(item));
+        }
+    }
+}
+
+fn navigation_bar(
     ui: &mut egui::Ui,
     p: &Palette,
     tab: Tab,
@@ -5277,39 +5900,42 @@ fn nav_dock(
     action: &mut Option<UiAction>,
 ) {
     let panel = ui.max_rect();
-    let dock = egui::Rect::from_min_max(
-        egui::pos2(
-            panel.left() + DOCK_SIDE + left_extra,
-            panel.top() + DOCK_TOP,
-        ),
-        egui::pos2(
-            panel.right() - DOCK_SIDE - right_extra,
-            panel.bottom() - safe_bottom - DOCK_BOTTOM,
-        ),
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(panel.left(), panel.bottom() - safe_bottom - NAV_HEIGHT),
+        egui::pos2(panel.right(), panel.bottom() - safe_bottom),
     );
-    soft_shadow(ui.painter(), dock, RADIUS, p);
     ui.painter()
-        .rect_filled(dock, egui::CornerRadius::same(RADIUS), p.card);
-
+        .rect_filled(bar, egui::CornerRadius::ZERO, p.card);
+    let content = egui::Rect::from_min_max(
+        egui::pos2(bar.left() + left_extra, bar.top()),
+        egui::pos2(bar.right() - right_extra, bar.bottom()),
+    );
     let tabs = [Tab::Dashboard, Tab::Profiles, Tab::Settings];
-    let cell_width = dock.width() / tabs.len() as f32;
+    let cell_width = content.width() / tabs.len() as f32;
     for (index, item) in tabs.into_iter().enumerate() {
         let cell = egui::Rect::from_min_size(
-            egui::pos2(dock.left() + index as f32 * cell_width, dock.top()),
-            egui::vec2(cell_width, dock.height()),
+            egui::pos2(content.left() + index as f32 * cell_width, content.top()),
+            egui::vec2(cell_width, content.height()),
         );
         let response = ui.interact(
             cell,
-            ui.scope_id().with(("dock-tab", index)),
+            ui.scope_id().with(("nav-tab", index)),
             egui::Sense::click(),
         );
         let selected = item == tab;
+        let icon_center = egui::pos2(cell.center().x, bar.top() + 24.0);
+        if selected {
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(icon_center, egui::vec2(64.0, 32.0)),
+                egui::CornerRadius::same(16),
+                p.ok_container,
+            );
+        }
         let color = if selected {
-            p.primary
+            p.on_ok_container
         } else {
             p.on_page_variant
         };
-        let icon_center = egui::pos2(cell.center().x, dock.top() + 23.0);
         match item {
             Tab::Dashboard => draw_dashboard_icon(ui.painter(), icon_center, color),
             Tab::Profiles => draw_profile_glyph(
@@ -5320,11 +5946,15 @@ fn nav_dock(
             Tab::Settings => draw_settings_icon(ui.painter(), icon_center, color),
         }
         ui.painter().text(
-            egui::pos2(cell.center().x, dock.top() + 45.0),
+            egui::pos2(cell.center().x, bar.top() + 56.0),
             egui::Align2::CENTER_CENTER,
             item.title(),
-            egui::FontId::proportional(11.0),
-            color,
+            egui::FontId::proportional(12.0),
+            if selected {
+                p.on_page
+            } else {
+                p.on_page_variant
+            },
         );
         if response.clicked() && !selected {
             *action = Some(UiAction::Tab(item));
@@ -5377,23 +6007,6 @@ fn draw_import_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Col
         [egui::pos2(x, bottom), egui::pos2(x + 3.0, bottom - 3.0)],
         stroke,
     );
-}
-
-fn draw_export_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let stroke = egui::Stroke::new(1.4, color);
-    let page = egui::Rect::from_center_size(rect.center(), egui::vec2(13.0, 16.0));
-    painter.rect_stroke(
-        page,
-        egui::CornerRadius::same(2),
-        stroke,
-        egui::epaint::StrokeKind::Inside,
-    );
-    let x = page.center().x;
-    let top = page.top() + 5.0;
-    let bottom = page.bottom() - 4.0;
-    painter.line_segment([egui::pos2(x, top), egui::pos2(x, bottom)], stroke);
-    painter.line_segment([egui::pos2(x - 3.0, top + 3.0), egui::pos2(x, top)], stroke);
-    painter.line_segment([egui::pos2(x, top), egui::pos2(x + 3.0, top + 3.0)], stroke);
 }
 
 fn draw_profile_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
@@ -5529,55 +6142,6 @@ struct CmdResult {
     stdout: String,
     stderr: String,
     success: bool,
-}
-
-fn run_su_with_input(cmd: &str, input: Option<Vec<u8>>) -> CmdResult {
-    use std::io::Write;
-    use std::process::Stdio;
-
-    let su = if std::path::Path::new("/system/bin/su").exists() {
-        "/system/bin/su"
-    } else {
-        "su"
-    };
-    let mut command = std::process::Command::new(su);
-    command
-        .arg("-c")
-        .arg(cmd)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            return CmdResult {
-                stdout: String::new(),
-                stderr: format!("无法执行 su：{err}"),
-                success: false,
-            };
-        }
-    };
-    if let Some(input) = input {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&input);
-        }
-    }
-    match child.wait_with_output() {
-        Ok(out) => CmdResult {
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-            success: out.status.success(),
-        },
-        Err(err) => CmdResult {
-            stdout: String::new(),
-            stderr: format!("无法执行 su：{err}"),
-            success: false,
-        },
-    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -5975,10 +6539,6 @@ fn parse_subscriptions(stdout: &str) -> Result<Vec<Subscription>, String> {
     let payload: SubscriptionsPayload =
         serde_json::from_str(stdout.trim()).map_err(|err| format!("订阅列表解析失败：{err}"))?;
     Ok(payload.subscriptions)
-}
-
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn subscription_error_text(message: &str) -> String {

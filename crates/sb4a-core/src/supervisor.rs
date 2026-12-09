@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 pub const STATS_PREFIX: &str = "WANBOX_STATS:";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const READY_POLL: Duration = Duration::from_millis(100);
-const STATS_MIN_INTERVAL: Duration = Duration::from_secs(5);
+const STATS_MIN_INTERVAL: Duration = Duration::from_secs(1);
 const STOP_TIMEOUT: Duration = Duration::from_secs(25);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RETRIES: u32 = 3;
@@ -296,6 +296,15 @@ impl Supervisor {
                 }
                 last = Instant::now();
                 let mut state = stats_state.lock().expect("state lock");
+                let unchanged = state.stats.as_ref().is_some_and(|current| {
+                    current.tx == stats.tx
+                        && current.rx == stats.rx
+                        && current.direct_tx == stats.direct_tx
+                        && current.direct_rx == stats.direct_rx
+                });
+                if unchanged {
+                    continue;
+                }
                 state.stats = Some(stats);
                 let _ = stats_runtime.write_state(&state);
             }

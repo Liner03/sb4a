@@ -1,61 +1,79 @@
 ---
 name: sb4a
-description: A FlClash-grammar pocket dashboard for the sb4a root module.
+description: A canonical VPN console in the Material 3 Android idiom.
 colors:
-  primary: "#1D7C46"
+  primary: "#006D3B"
   on-primary: "#FFFFFF"
-  primary-dark: "#5BE38D"
-  on-primary-dark: "#06210F"
-  page: "#F2F5F1"
+  primary-container: "#A6F2BC"
+  on-primary-container: "#00210E"
+  primary-dark: "#7FDB9C"
+  on-primary-dark: "#00391D"
+  primary-container-dark: "#00522C"
+  on-primary-container-dark: "#A6F2BC"
+  surface: "#F7FBF4"
+  surface-dark: "#0F1511"
   card: "#FFFFFF"
-  tone: "#EDF1EC"
-  tone2: "#E2E7E2"
-  page-dark: "#0E100F"
-  card-dark: "#1B1E1C"
-  tone-dark: "#252A26"
-  tone2-dark: "#2F3530"
-  on-surface: "#171B17"
-  on-surface-variant: "#59615A"
-  on-surface-dark: "#F2F4F0"
-  on-surface-variant-dark: "#AEB7AE"
-  outline: "#767D76"
-  outline-dark: "#4A514A"
-  ok-container-dark: "#153B25"
-  on-ok-container-dark: "#B9F5CE"
-  warn: "#7A5900"
-  warn-dark: "#FFD37A"
-  warn-container: "#FFE2A8"
-  warn-container-dark: "#4A3A00"
-  error: "#B3261E"
+  card-dark: "#1A211B"
+  tone: "#EDF4EA"
+  tone-dark: "#242C25"
+  tone2: "#E1E9DE"
+  tone2-dark: "#2F382F"
+  on-surface: "#191D18"
+  on-surface-dark: "#E1E6DD"
+  on-surface-variant: "#414941"
+  on-surface-variant-dark: "#BFC9BE"
+  outline: "#717970"
+  outline-dark: "#8B938A"
+  outline-variant: "#C1C9BF"
+  outline-variant-dark: "#414941"
+  error: "#BA1A1A"
   error-dark: "#FFB4AB"
-  error-container: "#F9DEDC"
-  error-container-dark: "#690005"
+  error-container: "#FFDAD6"
+  error-container-dark: "#93000A"
+  on-error-container: "#410002"
+  on-error-container-dark: "#FFDAD6"
+  warn: "#6A4E00"
+  warn-dark: "#F5C84C"
+  warn-container: "#FFDF9A"
+  warn-container-dark: "#584200"
+  on-warn-container: "#2A1C00"
+  on-warn-container-dark: "#FFDF9A"
 typography:
   app-title:
-    fontFamily: "system CJK + bold Latin for ASCII"
-    fontSize: "27px"
+    fontFamily: "system CJK + DroidSans-Bold ASCII"
+    fontSize: "22px"
     fontWeight: 500
     lineHeight: 1.2
-  card-title:
-    fontFamily: "system CJK + bold Latin for ASCII"
-    fontSize: "15px"
-    fontWeight: 500
-    lineHeight: 1.25
-  hero:
+  headline:
     fontFamily: "DroidSans-Bold / system CJK"
-    fontSize: "33px"
+    fontSize: "28px"
     fontWeight: 700
     lineHeight: 1.15
   figure:
     fontFamily: "DroidSans-Bold"
-    fontSize: "26px"
+    fontSize: "24px"
     fontWeight: 700
     lineHeight: 1.15
+  section:
+    fontFamily: "system CJK"
+    fontSize: "14px"
+    fontWeight: 500
+    lineHeight: 1.2
+  row-title:
+    fontFamily: "system CJK + DroidSans-Bold ASCII"
+    fontSize: "15px"
+    fontWeight: 500
+    lineHeight: 1.25
   body:
     fontFamily: "system CJK"
     fontSize: "13px"
     fontWeight: 400
-    lineHeight: 1.4
+    lineHeight: 1.45
+  supporting:
+    fontFamily: "system CJK"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: 1.35
   label:
     fontFamily: "system CJK"
     fontSize: "11px"
@@ -67,241 +85,273 @@ typography:
     fontWeight: 400
     lineHeight: 1.45
 rounded:
-  card: "30px"
-  block: "30px"
-  dock: "30px"
-  chip: "999px"
-  toggle: "50%"
+  card: "20px"
+  group: "16px"
+  button: "24px"
+  pill: "999px"
 spacing:
   xs: "4px"
   sm: "8px"
-  md: "14px"
+  md: "12px"
   lg: "16px"
-  xl: "18px"
+  xl: "24px"
 components:
-  card:
+  status-card:
     backgroundColor: "{colors.card}"
-    rounded: "{rounded.card}"
+    rounded: "20px"
+    padding: "20px"
+    height: "184px"
+  traffic-card:
+    backgroundColor: "{colors.card}"
+    rounded: "20px"
     padding: "18px"
-    shadow: "0 5px 20px rgba(0,0,0,.35) dark / .08 light"
-  card-dark:
-    backgroundColor: "{colors.card-dark}"
-    rounded: "{rounded.card}"
-  chip:
-    height: "24px"
-    padding: "0 10px"
-    rounded: "{rounded.chip}"
+    height: "164px"
+  list-group:
+    backgroundColor: "{colors.card}"
+    rounded: "{colors.group}"
+  nav-bar:
+    height: "80px"
+    backgroundColor: "{colors.card}"
   toggle:
-    width: "88px"
-    height: "88px"
-    rounded: "{rounded.toggle}"
-  dock:
-    height: "64px"
-    backgroundColor: "{colors.card}"
-    rounded: "{rounded.dock}"
-    padding: "0 10px"
-  log:
-    backgroundColor: "{colors.card}"
-    rounded: "{rounded.card}"
-    padding: "16px 18px"
+    width: "80px"
+    height: "80px"
+    rounded: "{rounded.pill}"
 ---
 
 # Design System: sb4a
 
 ## Overview
 
-**Creative North Star: "The Green Dashboard"**
+**Creative North Star: "The Canon Console"**
 
-sb4a's app is now a small FlClash dashboard with the owner's green: a near-black canvas, large soft-shadowed cards, one vivid accent, and a floating three-tab dock (概览 / 配置 / 设置). Config switching and import live on 配置; the logs stay a second-level page under 设置. It borrows FlClash's Android dashboard grammar directly — the status chip on a card, the hero figure, the circular start/stop button with its cookie-shaped halo, paired upload/download tiles with line charts, the switch row, the chevron row, the large corner radii — and keeps only the surface the sb4a CLI can fill.
+The sb4a app is the category-standard VPN console, executed natively. It uses the familiar first screen — connection state, one large control, live traffic, exit IP, restart — and the familiar three destinations: 概览, 配置, 设置. Nothing is hidden behind an overflow menu. The craft bar is Android Settings and Material 3: tonal surfaces, grouped list rows, a real navigation bar, predictable back behavior, 48 dp touch targets, and a designed type scale.
 
-The first attempt at this app was a quiet, flat Material 3 utility in the Android Settings / Tailscale idiom. The owner rejected it as ugly and inconsistent with FlClash. This system replaces it; the flat stack is the anti-reference. The product truth is unchanged: the CLI is the source, the app is a thin shell, PIDs and the config revision stay out, and the log is secondary. The visual authority is FlClash's dashboard; the accent is sb4a's green, not FlClash's orange.
+The previous FlClash-derived card dashboard and the earlier flat Material 3 stack are both history. The canon sketch `.impeccable/mocks/decision/canon.html` supplies the information structure; Material 3 supplies the behavior, density, and finish. The app does not add a fourth destination or a new metaphor. It makes the familiar structure faster to scan and easier to operate one-handed.
 
 **Key Characteristics:**
-- Dark-first dashboard canvas (`#0E100F`) with light mode resolved at the same craft; the system theme is followed live.
-- Dashboard: status, network traffic, exit IP, restart. 配置: the saved profile list, with an app bar actions menu for node-latency checks, subscription management, clipboard or file import and export. Settings: autostart, a 热点共享 switch, 规则集, 日志 entry, about. Import opens as a second-level page under 配置; the logs and the ruleset page under 设置; the node page opens from the menu, and a selector group opens from the node page. The subscription list opens from the menu, with add and detail pages below it.
-- One vivid green (`#5BE38D` dark / `#1D7C46` light) for live state, the start/stop button, the selected dock tab and the switch.
-- One 30 dp radius on every rectangular surface — cards, inner blocks, buttons, banners and the floating dock — with layered soft shadows, tonal blocks and no outlines on cards.
-- FlClash's anatomy: 24 dp status chip, hero profile, 88 dp circular toggle with a cookie-shaped decoration, 158 × 118 dp speed tiles, 48 dp shape badges, 92 dp switch/chevron rows.
-- System CJK for prose, DroidSans-Bold for ASCII figures and names, a 0.35 dp double-draw for Chinese headings (the system ships no bold CJK).
+- A full-width 80 dp Material 3 navigation bar with three destinations: 概览 / 配置 / 设置.
+- 配置 has three direct segments — 配置 / 订阅 / 节点 — instead of a hidden `⋯` menu. Import and export are visible buttons on the 配置 segment.
+- The dashboard is four surfaces: the 184 dp status card, the 164 dp traffic card, and one grouped two-row list for exit IP and restart.
+- Grouped lists replace stacks of same-size cards. Rows are 64–72 dp; dividers are a 1 dp `outline-variant` inset 16 dp.
+- One green seed colour, expressed as Material 3 primary / primary-container roles, not as a decorative brand wash.
+- No card shadows. Depth comes from tonal surfaces and spacing. No outlines on cards.
+- System light and dark themes are followed live; the designed type scale is not a global zoom.
+- Drawn vector glyphs only; no emoji or icon fonts.
 
 ## Colors
 
 ### Primary
-- **sb4a Green** (`#1D7C46` light / `#5BE38D` dark): the start/stop button, the live dot, the selected dock tab, the restart glyph, the switch. On the light pause button the ink is white; on the dark pause button the ink is `#06210F`.
-- **Green containers**: `#D2F5E0` / `#153B25` for the running chip and the start button's halo; the text is `#06391B` / `#B9F5CE`.
+- **sb4a Green** (`#006D3B` light / `#7FDB9C` dark): the primary action, the start/stop control, the switch, the selected navigation icon, and the node latency's good state.
+- **Green container** (`#A6F2BC` light / `#00522C` dark; on-container `#00210E` / `#A6F2BC`): the running chip, the selected segment, the active nav indicator, the 当前 pill, and the success banner.
 
 ### Neutral
-- **Night Canvas** (`#0E100F` dark / `#F2F5F1` light): the page behind the cards.
-- **Card** (`#1B1E1C` dark / `#FFFFFF` light): the dashboard cards, the settings rows and the floating dock.
-- **Block** (`#252A26` dark / `#EDF1EC` light): the speed tiles, the badge discs and the progress track.
-- **Inset** (`#2F3530` dark / `#E2E7E2` light): the idle chip, the off switch track, the disabled button fill.
-- **Ink** (`#F2F4F0` dark / `#171B17` light): headings, figures and the hero profile.
-- **Soft Ink** (`#AEB7AE` dark / `#59615A` light): labels, subtitles, units, totals and log body.
-- **Outline** (`#4A514A` dark / `#767D76` light): the off switch's 2 dp rim; cards do not use outlines.
+- **Surface** (`#F7FBF4` light / `#0F1511` dark): the page behind the groups.
+- **Surface container** (`#FFFFFF` light / `#1A211B` dark): the status card, traffic card, grouped lists, navigation bar, and the status card's surface.
+- **Surface container high** (`#EDF4EA` light / `#242C25` dark): leading-icon discs and tonal buttons.
+- **Surface container highest** (`#E1E9DE` light / `#2F382F` dark): text fields, the off switch track, disabled fills, the segmented control's track.
+- **On surface** (`#191D18` light / `#E1E6DD` dark): titles, figures, IP addresses.
+- **On surface variant** (`#414941` light / `#BFC9BE` dark): supporting text, labels, units, unselected navigation.
+- **Outline / outline variant** (`#717970` / `#C1C9BF` light; `#8B938A` / `#414941` dark): the off switch rim and the 1 dp dividers.
 
 ### State
-- **Running**: green container chip with a dot; the hero profile returns to Ink.
-- **Starting / stopping**: amber chip (`#FFD37A` on `#4A3A00` dark; `#7A5900` on `#FFE2A8` light).
-- **Stopped / unknown**: idle chip (Inset + Soft Ink); the hero and the sub dim to Soft Ink; the button remains the green start.
-- **Error**: error chip (`#FFB4AB` on `#690005` dark; `#B3261E` on `#F9DEDC` light) and the in-place error banner.
+- **Running**: green container chip with a dot; the profile in on-surface; the primary toggle.
+- **Starting / stopping**: amber chip and a disabled toggle.
+- **Stopped / unknown**: surface-container-highest chip; the profile dims; the toggle becomes the start action.
+- **Error**: error-container chip and an in-place error banner; red is never used for stop.
+- **Destructive**: the delete-subscription button uses error-container, not a tonal button with an error label hidden in the copy.
 
 ### Named Rules
-**The One Green Rule.** Green is state and action. It appears on the live chip, the start/stop button and its halo, the selected dock tab, the switch and the restart glyph. Never as a heading colour or a decorative fill beyond the status card's cookie.
+**The One Green Rule.** Green is state and action. It appears on the running chip, the toggle, the selected navigation/segment state, the switch, and the active 当前 pill. It is not a heading colour, a page wash, or a second accent.
 
-**The FlClash Rule.** The visual grammar is FlClash's: card-first, big radii, soft shadows, tonal blocks, a chip on the card header and a hero figure. Do not reintroduce the flat 16 dp Material 3 stack, the lower-third action row or the single-screen log card.
+**The No Shadow Rule.** Cards and groups are flat tonal surfaces. Depth is carried by the surface hierarchy, spacing, and at most a 1 dp outline-variant divider. No soft card shadows, no halos, no glass.
 
-**The Honest Chart Rule.** The two tiles show only CLI-derived rates and totals. When there is no traffic the line sits at the baseline; never interpolate, invent peaks or add a synthetic curve.
+**The Honest Chart Rule.** Speeds and totals come only from CLI counters. The chart draws a baseline when there is no traffic; it never invents a line or a peak. A missing sample reads `—`, not a measured zero.
 
 ## Typography
 
-**Display / Figures:** DroidSans-Bold for ASCII names, speeds and totals; the system CJK regular for Chinese headings and labels. Chinese headings are drawn twice with a 0.35 dp horizontal offset to approximate the semibold FlClash uses (the platform ships only `NotoSansCJK-Regular.ttc`). The log's Latin mono is egui's bundled Hack, with the system CJK as the Chinese fallback.
+**Family:** the phone's system CJK face for prose; DroidSans-Bold for ASCII figures, names, and numerals. Chinese headings are drawn twice with a 0.35 dp horizontal offset because the platform ships only the regular CJK face. The log is the only monospace surface (Hack, with the system CJK fallback).
 
-**Character:** The phone's own voice, not a brand face. The heavy Latin figures carry the FlClash dashboard; the Chinese titles are slightly thickened rather than smeared.
+**Character:** native and quiet. The Latin figures carry the dashboard; Chinese titles are slightly thickened rather than smeared. No display face, no all-caps kicker, no letter-spaced eyebrow.
 
 ### Hierarchy
-- **App title** (27 px, semibold): 概览 / 配置 / 设置 in the top bar; 日志 or 导入配置 when a sub-page is open, with a back button.
-- **Hero** (33 px, bold; fitted down to 21 px then ellipsized at 220 dp): the profile name in the status card.
-- **Figure** (26 px, bold): the upload/download speeds.
-- **Metric** (18 px, bold): the 进程内存 / 数据内存 figures in the status card.
-- **Clipboard figure** (28 px, bold): the import page's clipboard size.
-- **Card title** (15–16 px, semibold): 状态, 网络流量, 开机自启, 重启服务; 最近 300 行 is 14 px.
-- **Body** (13 px): the status sub, the row subtitle, the error.
-- **Label** (10–11 px): the chip, the cells, the totals, the nav labels.
-- **Mono** (11 px): the log lines; Chinese falls back to the CJK face.
+- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志.
+- **Headline** (28 px, bold): the current profile name in the status card.
+- **Figure** (24 px, bold): upload/download rates in the traffic card.
+- **Section** (14 px, semibold): 连接 / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员.
+- **Row title** (15 px, semibold): the first line of every list row.
+- **Body** (13 px): explanations, form notes, log empty states.
+- **Supporting** (12 px): row subtitles, units, totals, segment labels, status bar labels.
+- **Label** (11 px): the smallest metadata, current-state pills, and the export warning.
+- **Mono** (11 px): core log lines; ERROR in error, WARN in warning.
 
 ### Named Rules
-**The Tabular Figure Rule.** Speeds and totals use the bold Latin face; they are never set in mono. The log is the only mono surface.
+**The Designed Scale Rule.** The app uses its own type scale. A system font-scale change is absorbed by the activity's `configChanges` and does not resize or recreate the UI. The activity must not be recreated under the native window.
 
-**The Designed Scale Rule.** The app uses its own type scale; it does not apply the Android font scale as a global zoom. Every size, control and card is designed at 1.0× and the dashboard scrolls on shorter screens.
+**The Tabular Figure Rule.** Speeds, totals, memory figures, and IP addresses use the bold Latin face. They are never set in monospace. The log is the only mono surface.
 
-**The Live Configuration Rule.** Dark/light (`uiMode`) is declared in the activity's `configChanges`; the app reads the night mode from the status command and repaints. `fontScale` is declared too, only so a system font-scale change cannot recreate the activity under the native window; it does not resize the UI. The activity must not be recreated under the native window.
+**The Live Configuration Rule.** Dark/light (`uiMode`) is declared in the activity's `configChanges`; the app reads the night mode from the status command and repaints. System bars are themed to match.
 
 ## Layout
 
-A phone-first, edge-to-edge layout: a 48 dp top app bar, a 14 dp card rhythm, and a floating 64 dp dock 10 dp in from the sides, 10 dp above the system navigation inset. The page is 16 dp from the sides; the dashboard scrolls under the fixed app bar and above the dock.
+A phone-first, edge-to-edge layout. The top app bar is 64 dp inside a 16 dp page margin; the page content is 16 dp from the sides. The navigation bar is 80 dp tall and sits below the content, respecting the navigation-bar inset. Sub-pages keep the current bottom destination selected and replace the app bar with a back arrow.
 
-The dashboard is four cards, 14 dp apart: the 204 dp status card, the 190 dp traffic card, the 92 dp exit-IP row and the 92 dp restart row, with 24 dp below. The 配置 page is a stack of 92 dp profile cards, 14 dp apart, the active one carrying a 当前 pill; its app bar carries a ⋯ disc that opens a 220 dp actions menu with 导入配置, 订阅, 节点延迟 and 导出配置. The 设置 page is five rows: the 92 dp autostart switch, the 92 dp 热点共享 switch, the 92 dp 规则集 entry, the 92 dp 日志 entry and the 92 dp about card; when sharing is on and the core is connected, a 48 dp tonal 重新应用共享规则 button follows the share row. The import sub-page is a 340 dp clipboard card (392 dp when an error is shown) followed by a 从文件导入 section listing the `.json` files in `Download/sb4a`; it is opened from the 配置 actions menu and keeps 配置 selected in the dock. The node-latency sub-page lists one 92 dp card per selector / urltest group, then one 84 dp card per concrete outbound with its delay; it opens from 配置 and keeps 配置 selected, with a back button and a refresh that re-tests. A selector group opens a 84 dp header plus one 84 dp card per member; row taps switch the group's current node. The 配置 actions menu's 订阅 row opens a list of 92 dp source cards (with a 48 dp 更新全部订阅 button above them when there are several), the app bar plus opens a 300 dp add card with two tonal text fields and a 36/64 % 粘贴链接 / 保存并更新 pair, and a source card opens a 104 dp header, a 148 dp metadata card and 48 dp update / switch / delete buttons. The logs sub-page is a single card that fills the available height and scrolls internally; it is reached from 设置 and keeps 设置 selected in the dock, with a back button in the app bar.
+The dashboard scrolls under a fixed app bar:
+- 184 dp status card, 20 dp padding.
+- 12 dp gap.
+- 164 dp traffic card, 18 dp padding.
+- 16 dp gap.
+- One grouped list of two 64 dp rows: 出口 IP and 重启服务.
+- 24 dp bottom breathing room.
 
-The status card is the focal surface: a 24 dp chip at the top left next to the 状态 glyph; the profile at 33 px; the sub line; a 进程内存 / 数据内存 pair at the bottom left, each with a 10 px label and an 18 px live figure (`—` when the core is not running); the 88 dp toggle at the right, sitting on a 124 dp twelve-sided green cookie at 26/18 alpha. The traffic card has the 网络流量 header and two 158 × 118 dp tone tiles, each with an arrow, a label, a 26 px figure + 10.5 px unit, a total, and a 34 dp baseline chart in the lower band. The restart row is a circular-arrow badge + 重启服务 / 重新启动 sing-box 核心 + a chevron. The 配置 page holds one card per saved profile (list badge + name + 正在使用 / 点击切换 + a 当前 pill or a 切换 label); the app bar ⋯ opens an actions menu card (导入配置, 订阅, 节点延迟, 导出配置; the last inert without a saved profile) and the page itself stays profile-only. The settings page holds the autostart switch, the 热点共享 switch (share glyph + 已开启，热点设备自动分流 / 已开启，核心未运行 / 热点设备连接后自动分流 + a switch; it runs `sb4a share` and clients need no proxy settings; a 48 dp 重新应用共享规则 button follows it while sharing is on and the core is connected), the 规则集 entry (download-tray badge + 查看并更新配置引用的规则集 + chevron; the page lists each referenced file with its source, size and cached state above a 更新全部 button), the 日志 entry (terminal badge + 最近 300 行核心输出 + chevron) and the about card (sb4a play badge, Android 管理端 version and GPL-3.0). The dock holds 概览 (four squares), 配置 (three list lines with leading dots) and 设置 (gear), selected in green.
+The 配置 destination is a segmented root. A 48 dp segmented control sits under the app bar, 16 dp from the sides, with three equal segments. The selected segment fills with primary-container. The content below is a list page:
+- 配置: a 48 dp import/export pair, an 11 px export warning, a section header, then one grouped list of 72 dp profile rows. Import is primary; export is tonal and inert without a saved profile.
+- 订阅: an optional 48 dp 更新全部订阅 button, a section header, then one grouped list of 72 dp subscription rows. The app bar plus opens 添加订阅.
+- 节点: a 48 dp 开始测速 button when no delays are loaded, a 48 dp expandable 代理组 · N header carrying 显示全部 / 收起, three 72 dp group rows by default, then the concrete node list at 64 dp per row. Expansion happens in place and the header control never moves. The app bar refresh re-tests latency; entry does not.
 
-The logs sub-page reuses the card grammar: a 最近 300 行 header with a drawn terminal glyph and a full-height mono list, ERROR in Error, WARN in Warning. It opens from the 日志 row in 设置; a back button returns to 设置; the app bar's refresh reloads it.
+Settings is three grouped sections:
+- 连接: a 72 dp 开机自启 switch row, a 72 dp 热点共享 switch row, and, when sharing is on and the core is connected, a 72 dp 重新应用共享规则 action row.
+- 维护: 64 dp 规则集 and 日志 rows.
+- 关于: a 72 dp sb4a version row.
 
-The import sub-page is a content-sized clipboard card followed by a 从文件导入 section: a document-down header, a tonal clipboard block with a 28 px size figure and a green 已读取 state, a two-line explanation, and a bottom 重新读取 / 导入配置 button pair; below it, one 92 dp card per exported `.json` in `Download/sb4a` (import glyph, the middle-clipped filename at 16 px, `size · 点击导入`, chevron), or a 92 dp empty card that points at the folder. It opens from the 配置 actions menu; the clipboard is read when the page opens and on 重新读取, and the file list when the page opens. The app bar has a back button and no refresh; the dock keeps 配置 selected.
+Sub-pages:
+- 导入配置: a 340 dp (392 dp with error) clipboard card, then a 从文件导入 section with a 116 dp empty state or 64 dp file rows.
+- 订阅详情: a 104 dp header, a four-row 52 dp info group, then 更新订阅 / 切换到此配置 / 删除订阅 buttons.
+- 添加订阅: a 316 dp form card with two 52 dp fields and a 粘贴链接 / 保存并更新 pair.
+- 代理组: an 84 dp header, a 成员 section, and one grouped list of 64 dp member rows.
+- 规则集: a 48 dp 更新全部规则集 button, a section header, and one grouped list of 64 dp ruleset rows.
+- 日志: a full-height surface with a 最近 300 行 header and an internally scrolling mono list.
 
 ## Elevation & Depth
 
-Depth is the FlClash e1 shadow: a layered black shadow with a 5 dp downward offset and a soft spread (12 layers, strongest near the card edge), on all cards and the dock. The dark shadow is ~2.6× the light alpha so the cards read on the near-black canvas without an outline. Tonal blocks (speed tiles, badges, chip insets) carry the internal hierarchy. The start/stop button has a six-circle green halo, offset downward, plus the status card's twelve-sided cookie. There are no outlines on cards and no glass.
+There is no card shadow. The hierarchy is tonal:
+- Page surface is the lowest layer.
+- Cards and list groups sit one step up (`surface-container`).
+- Leading-icon discs and tonal buttons sit one step further (`surface-container-high`).
+- Text fields, the segmented control track, and the off switch track use `surface-container-highest`.
+- Dividers use `outline-variant` at 1 dp, inset 16 dp, and never wrap a card.
 
-### Named Rules
-**The Soft Card Rule.** Cards float on a soft shadow at 30 dp; blocks sit one tone off the card. Never replace the shadow with a hairline border or flatten the card to the page.
-
-**The Offset Halo Rule.** The start/stop halo is offset downward and clipped by its circles; it is a shadow, not a zero-offset neon ring. The cookie sits inside the card's geometry.
+The status toggle is a solid primary circle; the only "depth" it needs is its size and the 0.97 press scale. There is no halo, cookie, or decorative polygon.
 
 ## Shapes
 
-- One 30 dp radius on every rectangular surface: cards, top-level banners, inner blocks, action buttons and the floating dock. Full pills for the chip and switch; circles and dodecagons for badges, app-bar discs and the toggle.
-- The 88 dp circular start/stop button; the 124 dp twelve-sided cookie behind it; the 48 dp power/restart badges; the 24 dp chip.
-- The 52 × 32 switch with a 20 dp thumb; the 48 dp touch target.
-- Drawn vector glyphs only: status ring, speed line, upload/download arrows, play/pause morph, power, circular-arrow restart, terminal, list, document-down, download tray, globe, signal bars, proxy-group (three-node triangle), link (two chain rings), dashboard squares, chevron, plus, refresh.
+- 20 dp radius for large cards (status, traffic, import, add-subscription).
+- 16 dp radius for grouped list surfaces and banners.
+- 24 dp radius for buttons (48 dp tall).
+- Full pills for chips, the segmented control, the current pill, and the switch.
+- 18 dp leading-icon discs inside rows; 80 dp primary start/stop circle.
+- Drawn vector glyphs only: dashboard squares, profile list, gear, globe, refresh, power, share, ruleset tray, log terminal, link, group triangle, play/pause, chevron, plus, back arrow.
 
 ## Components
 
-**Shipping raster:** the only raster the APK ships is the launcher icon at `app/res/mipmap-xxxhdpi/ic_launcher.png` (the sb4a green play mark). Every other mark is drawn at runtime; the review captures in `.impeccable/review/` are device evidence, not shipping assets.
+### App Bar
+- 64 dp row inside the page margin. Title at 22 px semibold.
+- A 48 dp back target on sub-pages; no filled disc at rest. A 48 dp action target (refresh or plus) on the right; no filled disc at rest, 20 dp state-layer circle on press/hover.
+- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志.
+- Actions: 概览 refresh; 配置/订阅 add; 配置/节点 refresh; 设置 refresh; 日志 refresh; 规则集 refresh. Import, group, subscription detail and add have no right action.
+- Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too).
 
 ### Status Card
-- 204 dp card, 18 dp padding. Header: a 状态 ring glyph + the 状态 title + a 24 dp chip (running / starting / stopping / stopped / error / unknown). A denied status read shows the 错误 chip and 无法读取状态.
-- Hero: the profile at 33 px bold, fitted to 220 dp then ellipsized; the sub line: 已连接 · 10 秒刷新 / 未运行 · 点按右侧启动 / 请查看日志，或点按重启.
-- Bottom-left pair: 进程内存 and 数据内存, each with an 18 px bold live figure (`—` when stopped or unreadable). 进程内存 is the process RSS; 数据内存 is its anonymous heap/buffer slice. Right: the 88 dp toggle; running shows pause bars, stopped shows a play triangle, crossfading over 220 ms; the disabled state uses the inset fill. The green halo and the twelve-sided cookie sit behind it.
-- Behaviour: the whole circular button starts or stops. It is disabled during a command and while the core is starting/stopping, so a second stop cannot race the transition; the app bar refreshes; the restart row is separate.
+- 184 dp, 20 dp padding, surface-container, 20 dp radius.
+- A 28 dp status chip at the top left. The profile name at 28 px bold (fitted then ellipsized), with a small chevron; tapping the name opens 配置/配置.
+- The sub-line reads 已连接 · 自动刷新 / 正在启动核心… / 正在停止核心… / 未运行 · 点按右侧启动 / 请查看日志，或点按重启. A running start / stop / restart command overrides the chip and sub-line immediately (启动中 / 停止中), and the next pushed status settles the real phase.
+- 进程内存 and 数据内存 at the bottom left: 12 px labels and 16 px bold figures (`—` when unavailable).
+- An 80 dp primary circle at the right center: pause when running, play when stopped. Disabled during a command or a start/stop transition. 220 ms play/pause crossfade; 0.97 press scale.
 
 ### Traffic Card
-- 190 dp card, 18 dp padding. Header: a speed glyph + 网络流量.
-- Two 158 × 118 dp tone tiles, 10 dp apart. Each: an up or down arrow + 上传 / 下载, a 26 px bold figure with a 10.5 px unit, a 总计 line, and a 34 dp line chart in the lower band (8 KB/s floor, 24 × 10 s samples), always drawn with a 1.2 dp baseline. Upload is the muted green series, download the primary.
-- Rates are computed from the CLI's cumulative counters at each 10 s poll; the first sample and a missing-stats state show `—`, not a measured zero. The 总计 values are the CLI's cumulative proxy tx/rx; its direct counters are not shown.
+- 164 dp, 18 dp padding. Header 网络流量 at 16 px with a speed glyph.
+- Two equal columns separated by a 1 dp outline-variant divider. Each column: 上传/下载 label, a 24 px bold figure + 11 px unit, a 12 px total, and a 32 dp chart at the bottom.
+- The chart is derived from the CLI's cumulative counters in the pushed status sample (1 s). Upload is muted green, download primary. Before the first sample or without stats, the rate reads `—`.
 
-### Autostart Row
-- 92 dp card, 16 dp padding. A 48 dp badge (green cookie/hexagon when on; inset circle with a 1 dp outline when off) with a drawn power glyph; 开机自启 + 随系统启动 / 仅手动启动; a 52 × 32 switch. The whole row toggles, as well as the switch.
+### Dashboard List
+- One grouped surface, two 64 dp rows, 16 dp dividers.
+- 出口 IP: globe disc, title, country/state meta, and the IP right-aligned (fitted for IPv6). Last known IP remains while re-checking.
+- 重启服务: refresh disc, title, subtitle. No chevron: the row acts in place. Whole row sends `sb4a restart`; disabled while a mutating command runs.
 
-### Profile Row
-- 92 dp card, 16 dp padding. A 48 dp tone disc with the list glyph; the profile name at 15–16 px (fitted then ellipsized); a 12 px subtitle, 正在使用 on the active profile or 点击切换 on the others; at the right a 52 × 24 green-container 当前 pill on the active row, or a 12 px 切换 label. Tapping a non-active row runs `sb4a config use <revision>`: the CLI stops a running core, switches the active generation and restarts it in one transaction. The active row and every row during a command are inert. The revision is used only as the row identity and command argument; it is never shown.
+### Navigation Bar
+- 80 dp full-width surface-container, plus the system navigation inset.
+- Three equal destinations. The selected destination has a 64 × 32 primary-container indicator behind a 24 dp icon; the label is on-surface. Unselected icons and labels are on-surface-variant.
+- 概览 uses four squares; 配置 uses the three-line list glyph; 设置 uses the gear.
 
-### Config Page
-- The 配置 tab: one profile card per saved config, 14 dp apart. A success banner (配置已导入 / 已切换配置) or a mapped error banner sits above the list; an empty or unloaded list shows a 116 dp card reading 正在读取配置… / 还没有配置. The app bar carries a ⋯ disc that opens the actions menu; the list refreshes when the tab is entered and after every switch or import.
+### Manage Segments
+- 48 dp track, 24 dp radius, surface-container-highest; 4 dp inset around three 40 dp segments.
+- Selected segment: primary-container fill, on-primary-container 14 px semibold. Unselected: transparent, on-surface-variant.
+- Segment taps switch the root content and refresh that section; they stay enabled during a background latency test and preempt an in-flight read, so the selected segment loads immediately.
 
-### Config Actions Menu
-- The 配置 app bar's ⋯ disc (40 dp tone disc, 48 dp target) opens a 220 dp menu card with 22 dp corners and a 6 dp inner margin. Four 48 dp rows, 导入配置 / 订阅 / 节点延迟 / 导出配置, each with a 20 dp line glyph and a 15 px semibold label; the row under the pointer fills with tone2 at 16 dp corners. 导出配置 is inert without a saved profile, and an 11 px 导出文件含节点密码 note sits under it when export is available. A tap runs the action and closes the menu; a tap outside closes it too, and Android back closes it before leaving the page.
+### Command Model
+- Transport: one long-lived `sb4a bridge` process started by the app through `su` at launch. NDJSON over stdin/stdout; the bridge pushes the full status once per second and runs each command as an argv vector against the same binary (no shell). The bridge exits when the app closes stdin; the app restarts it if it dies.
+- Reads (status, profiles, subscriptions, nodes, exports, rulesets, share status, logs) are silent: no progress bar, no dimming, app-bar actions stay enabled.
+- A tap during a read runs immediately: the read is abandoned and its late result is dropped by the command generation. UI-only actions (back, group expand, opening a detail page, clipboard read) run alongside the read.
+- Only mutating commands (start / stop / restart, config switch, import / export, subscription writes, share writes, node select, ruleset update, latency test) dim the page and show the 2 px progress line.
+- During a latency batch the visible controls stay enabled; a state-changing tap is queued and a snackbar-style toast says 测速进行中，操作已排队. The toast is inverse-surface (on-surface fill, page-colour text), 12 dp radius, 13 px, 2.2 s.
+- Selecting a node moves the 当前 pill immediately and rolls the pill back if the CLI rejects the switch.
 
-### Node Latency Page
-- The 配置 tab's second-level page, titled 节点延迟 with a back disc and a refresh disc that re-runs the test. First one 92 dp card per selector / urltest group in config order: a 48 dp tone disc with the proxy-group glyph, the group tag at 16 px, a subtitle 当前：<selection> for selectors or 自动选择：<selection> for urltest, and a 10 dp chevron when the group opens. Then one 84 dp card per concrete outbound (anything with a server address; direct, block, dns, selectors and urltest are excluded): the tag at 15 px (fitted then ellipsized), a 11.5 px `type · server:port` line, and the delay at the right. The delay is 15 px bold green under 300 ms, amber under 1000 ms, red at 1000 ms or more; a failed probe reads 超时 in red; while the batch runs, rows read 测速中… and the global busy bar is visible. Tests run on page open and on refresh, up to 8 nodes at a time through the core's loopback Clash API, so they measure the real outbound path. An empty config shows 当前配置没有可测速的节点; a stopped core shows a 核心未运行，无法测速 banner. The revision and node internals stay out. Group tags in imported configs are usually prefixed with emoji; the bundled fonts have no outline emoji, so emoji (and their selectors / ZWJ) are stripped for display only and the original tag is still used for commands.
-
-### Hotspot Switch
-- Settings holds a 92 dp 热点共享 switch row, matching the autostart row: a 48 dp share-nodes badge (green twelve-sided cookie with a dark glyph when on, tonal circle with a soft outline when off), 热点共享 + a 12 px state line, and a 52 × 32 dp switch at the right. The state line reads 热点设备连接后自动分流 when off, 已开启，热点设备自动分流 when on and the core is connected, 已开启，核心未运行 when the preference is on but the core is down, 正在读取… while an explicit `sb4a share status` refresh runs and 状态读取失败 when it fails. The whole row is tappable. The switch reads `sb4a share status` when 设置 opens, on the app bar refresh and every 10 s while 设置 stays open; toggling runs `sb4a share on|off`, which installs or removes the TPROXY rules and may restart or start the core, and the success banner says 热点共享已开启 / 已关闭. While sharing is on and the core is connected, a 48 dp tonal 重新应用共享规则 button runs `sb4a share refresh` to reinstall the rules for the current uplink after a Wi-Fi / mobile-data switch.
+### Profile List
+- 配置 root: a 48 dp button pair. 导入配置 is primary and opens 导入配置; 导出配置 is tonal, disabled without a profile, and writes the active snapshot. The 11 px note 导出文件含节点密码 sits under the pair when a profile exists.
+- 本机配置 · N section header. One grouped list of 72 dp rows.
+- Row: 36 dp tone disc with the list glyph, the name at 15 px, 正在使用 / 点按切换 at 12 px, and a 当前 pill or 切换 label at the right. Tapping a non-active row runs `sb4a config use <revision>`; the CLI owns the transaction.
 
 ### Subscription List
-- The 订阅 sub-page under 配置, titled 订阅 with a back disc and a plus that opens 添加订阅. One 92 dp card per source: link badge, the cleaned name at 16 px, a 12 px subtitle (`N 个节点 · X 前更新`, 尚未更新，点按查看, or 上次更新失败，点按查看 in Error), a 当前 pill on the running source and a chevron. When there is more than one source, a 48 dp 更新全部订阅 button sits above the cards. An empty list shows 还没有订阅 / 点右上角 + 添加订阅地址; while loading it reads 正在读取订阅…. A success banner (订阅已添加 / 订阅已更新 / 订阅已删除) or a mapped error banner sits above the cards. Cards are whole-card targets that open the detail page.
+- 订阅 root: a section header 订阅源 · N; 更新全部订阅 appears when there is more than one source.
+- One grouped list of 72 dp rows: link disc, cleaned name, `N 个节点 · X 前更新` / 尚未更新 / 上次更新失败, a 当前 pill, chevron.
+- The app bar plus opens 添加订阅. Empty state: 还没有订阅 / 点右上角 + 添加订阅地址.
 
 ### Subscription Detail
-- Titled 订阅详情 with a back disc and no app-bar action. A 104 dp header card: the cleaned name at 20 px, `template 模板 · scheme://host` at 12 px (path and token are hidden), and a 当前 pill when it is the running profile. A 148 dp info card with four 28 dp rows: 节点, 更新 (relative age), 流量 (used / total from `Subscription-Userinfo`), 到期 (N 天后到期 / 已到期 / 不限). Below: a 48 dp primary 更新订阅 (正在更新… while busy), a 48 dp 切换到此配置 when it is not active and has a revision, and a 48 dp 删除订阅 that turns into 再次点按确认删除 on the first tap; the second tap sends the delete. The CLI refuses to delete the running subscription, so the detail keeps that action available but maps `subscription_active` to a plain explanation.
+- 104 dp header: name at 24 px, `template 模板 · scheme://host` at 13 px (path and token hidden), a 当前 pill when active.
+- Four-row info group, 52 dp each: 节点 / 更新 / 流量 / 到期; labels left, values right.
+- Buttons: 更新订阅 primary; 切换到此配置 tonal when inactive and a revision exists; 删除订阅 is an error-colour text action that becomes a filled error-container confirmation on the first tap.
 
 ### Add Subscription
-- A 300 dp card under 订阅, with 订阅名称 and 订阅链接 labels and two 48 dp tone fields (egui TextEdit, 14 px ink, 12 dp inset). The URL hint is `https://example.com/sub?token=…`; the note says the link usually carries a token and stays on the device. A 36/64 % button pair at the bottom: 粘贴链接 (reads the Android clipboard through JNI) and 保存并更新 (green; disabled until both fields are non-empty). The app sends name and URL as JSON on stdin, so shell quoting never touches either. A mapped error banner appears above the card and the page stays open.
+- 316 dp form card, 20 dp padding. 订阅名称 and 订阅链接 labels at 13 px; two 52 dp surface-container-highest fields at 12 dp radius.
+- A 12 px note: the link usually carries a token and stays on the device.
+- 粘贴链接 tonal, 保存并更新 primary. Save sends name and URL as JSON on stdin; validation stays in the app for empty/URL shape, the module owns the rest.
 
-### Proxy Group Page
-- A third-level page, titled 代理组 with a back disc and no action. A 84 dp header card carries the cleaned group tag at 18 px and 手动选择 for a selector or 自动选择，只读 for a urltest. Below, one 84 dp card per member: the cleaned tag at 15 px, a 11.5 px `type · server:port` line when the member is a concrete node (otherwise 代理组), and at the right either a 52 × 24 green-container 当前 pill or the member's delay with a 11 px 选择 label under it. Delay colours match the node page. Tapping a non-current member of a selector runs `sb4a node select` through stdin JSON: the CLI switches the running core and stores the choice per revision, the pill moves immediately and the exit IP refreshes. The current row, urltest members and every row during a command are inert. A group with no members shows 这个组没有成员 / 检查配置里的 selector 或 urltest.
+### Proxy Groups and Node Latency
+- 节点 root: 代理组 · N is a 48 dp expandable header. The first three groups are shown by default; the trailing 显示全部 / 收起 control expands the full list in place under the same header. The control and the header never move, so the row the operator tapped cannot teleport; only the trailing label and its vertical chevron (down collapsed, up expanded) change. Group rows keep the right chevron because they open a page. Each group row is 72 dp: triangle disc, tag, 当前：<selection> or 自动选择：<selection>, chevron.
+- The concrete node list follows at 64 dp per row: tag, `type · server:port`, delay at the right (green <300 ms, amber <1000 ms, red ≥1000 ms or 超时; 测速中… while the batch runs). The header carries a 12 px right-aligned hint: 切换节点请点按代理组. Entry does not test; 开始测速 (48 dp tonal, above the groups, shown while no delays are loaded) or the app bar refresh runs the batch through the core's loopback Clash API.
+- Group page: 84 dp header with the cleaned group tag at 22 px and 手动选择 / 自动选择，只读; 成员 · N section; one grouped list of 64 dp member rows. A concrete member shows its delay; a group member shows 代理组 and no fake latency. A selector member has 选择 under its delay; tapping a non-current selector member moves the 当前 pill immediately and runs `sb4a node select`, rolling back if the CLI rejects it.
 
-### Ruleset Entry and Page
-- Settings holds a 92 dp 规则集 row: a 48 dp tone disc with the download-tray glyph; 规则集 + 查看并更新配置引用的规则集; a 10 dp chevron. It opens a second-level page and keeps 设置 selected in the dock.
-- The page starts with a full-width 48 dp green 更新全部规则集 button (30 dp radius), then one card per `route.rule_set` entry of the current config: a 48 dp tone disc, the tag at 15 px, a 11 px `source · size` line (alias `geosite:cn`, local path or remote URL host, then 466 B / 14.3 KB / 429.7 KB), and at the right 已缓存 in green, 远程 for a URL without a cache, or 未缓存 in soft ink. An empty config reads 当前配置没有引用规则集. Data comes from `sb4a ruleset status`; the app bar refresh re-reads it, and 更新全部 runs `sb4a ruleset update` with a 正在更新… label and the global busy bar. Success banners 规则集已更新 or 规则集已更新，重启核心后生效; a running core needs a restart to apply the new files.
+### Settings
+- 连接: 开机自启 switch row and 热点共享 switch row, both 72 dp whole-row targets with a 52 × 32 switch. Share subtitle: 已开启，热点设备自动分流 / 已开启，核心未运行 / 热点设备连接后自动分流 / 正在读取… / 状态读取失败.
+- When sharing is on with the core connected, a 重新应用共享规则 row runs `sb4a share refresh` after an uplink change.
+- 维护: 规则集 (查看并更新配置引用的规则集) and 日志 (最近 300 行核心输出), 64 dp rows with chevrons.
+- 关于: sb4a, Android 管理端 v… · GPL-3.0, trailing sing-box.
 
-### Import Sub-page
-- 340 dp card (392 dp when an error is shown), 18 dp padding. Header: a document-down glyph + 从剪贴板导入 at 15 px. A 108 dp tone block: 剪贴板配置 at 10 px, the size at 28 px bold (`—` when empty), and 已读取，可以导入 (green) / 没有可用文本 / 正在导入… at 12 px. A two-line 13 px explanation (导入会新增一份配置并切换过去，原有配置会保留…); the config is never previewed. Bottom pair: 重新读取 (tonal, 36%) and 导入配置 (green); both disabled while busy, import disabled without text. A failed import adds a 30 dp error-container block at 12 px; the action pair uses the same 30 dp radius. Below the card, a 从文件导入 heading (15 px) and one 92 dp card per `.json` in `Download/sb4a`: import glyph, the filename at 16 px clipped in the middle when long (never under the chevron), `size · 点击导入`, chevron; an empty folder shows 没有可导入的文件 / 把配置 .json 放到手机 Download/sb4a, and while the list loads 正在读取文件…. A file tap sends its name as JSON to `sb4a config import --file`, so shell quoting never touches it. The app bar has a back disc and no refresh; the clipboard is read on open and on 重新读取, the file list on open. A successful import returns to 配置 with a 配置已导入 banner and the new profile active.
+### Rulesets
+- A 48 dp 更新全部规则集 primary button, then 规则集 · N section and one grouped list of 64 dp rows.
+- Row: tray disc, tag, `source · kind · size`, and 已缓存 / 远程 / 未缓存 at the right. A running core needs a restart to apply new files; the success banner says so.
 
-### Exit IP Row
-- 92 dp card, 18 dp padding. Top line: a 14 dp globe glyph + 出口 IP at 12 px; at the right a 12 px meta line: the Cloudflare country code · 代理出口 when connected, 直连出口 when stopped, 切换中 during start/stop, 正在识别… while a lookup runs, 识别失败 when it fails. Below: the IP at 20 px bold, full card width, fitted down for IPv6 (`—` when unavailable); the last known IP stays visible while a re-check runs. The data comes from `sb4a ip` (Cloudflare trace through the device's current route); it refreshes on app open, after start/stop/restart, after a config switch or import, on the app bar refresh and every 60 s while the app is open. A failure is shown in the row, not as an error banner.
+### Logs
+- A full-height surface-container card with an 18 dp inset, a 最近 300 行 header (15 px), and an internally scrolling 11 px mono list. ERROR in error, WARN in warning, everything else on-surface-variant. Wraps; sticks to bottom; refresh in the app bar.
 
-### Restart Row
-- 92 dp card, 16 dp padding. A 48 dp inset disc with a green circular-arrow glyph; 重启服务 + 重新启动 sing-box 核心; a 10 dp chevron at the right. The whole row sends `sb4a restart`; disabled while a command is in flight.
+### Import
+- A 340 dp (392 dp with error) surface-container card: 从剪贴板导入 header, a 108 dp surface-container-highest block with 剪贴板配置, the size at 28 px bold, and 已读取，可以导入 / 没有可用文本 / 正在导入…; a two-line explanation; 重新读取 tonal and 导入配置 primary.
+- Below: 从文件导入 section and a 116 dp empty state or one grouped list of 64 dp file rows. Tapping a file sends its name as JSON to `sb4a config import --file`. The clipboard is never previewed.
 
-### Start/Stop Toggle
-- 88 dp circle; primary fill; on-primary glyph; a downward green halo; a 0.96 press scale; a 220 ms play/pause crossfade. The connected state stops; the stopped/error state starts; disabled while a command runs or the core is starting/stopping.
-
-### Navigation Dock
-- 64 dp floating card, 30 dp radius, 10 dp from the page sides and 10 dp above the system navigation inset, with the soft shadow.
-- Three equal cells: 概览 (four filled squares), 配置 (three list lines with leading dots) and 设置 (gear); 11 px labels. The selected icon and label are green; the unselected are Soft Ink. The dock does not scroll; the page above does.
-
-### App Bar
-- 48 dp row: 概览 / 配置 / 设置 at 27 px semibold, with a 40 dp inset action disc (48 dp target) at the right. 概览 shows a refresh disc that refreshes status and the exit IP; 设置 shows the refresh disc; 配置 shows a ⋯ disc that opens the actions menu. On the logs sub-page the title is 日志 with a 40 dp back disc at the left; the refresh reloads logs. On the import sub-page the title is 导入配置 with the same back disc and no action disc. On the node-latency sub-page the title is 节点延迟 with the same back disc and a refresh that re-tests. On the proxy-group sub-page the title is 代理组 with the same back disc and no action. On the subscription list the title is 订阅 with the same back disc and a plus that opens 添加订阅; the detail and add pages have the back disc and no action. Android's system back gesture or button runs the same Back action on any sub-page; on a root page it finishes the app.
-
-### Logs Sub-page
-- One card filling the available height: a 最近 300 行 header with a drawn terminal glyph at 18 dp sides / 16 dp top-bottom; a mono 11 px list with ERROR in Error, WARN in Warning, everything else Soft Ink; wraps; sticks to the bottom; no scroll fade and no text selection. The app bar's refresh reloads it; an empty failed fetch says 日志读取失败.
-
-### Error Banner
-- Error-container card at 30 dp, 14 dp padding, 13 px on-error text. It appears above the cards in place and does not replace the last known state.
-
-### Success Banner
-- Ok-container card at 30 dp, 14 dp padding, 13 px on-ok text; 配置已导入 after a successful import, 已导出 · <file> after an export, 已切换配置 after a profile switch, 热点共享已开启 / 热点共享已关闭 after a share toggle, or 规则集已更新 / 规则集已更新，重启核心后生效 after a ruleset update. Shown until the next navigation or action.
+### Banners
+- Error banner: error-container, 16 dp radius, 14 dp padding, 13 px on-error text. It appears in place above the affected content and never replaces the last known state.
+- Success banner: primary-container, same geometry, 13 px on-primary-container. Shown until the next navigation or action.
 
 ### Switch
-- 52 × 32 track, 20 dp thumb, 48 dp target; on = Green track + on-primary thumb; off = Inset track + 2 dp Outline; disabled = 12% ink. 150 ms thumb travel.
+- 52 × 32 track with a 20 dp thumb, 48 dp target; on = primary track + on-primary thumb; off = surface-container-highest track + 2 dp outline; disabled = 12% ink. 150 ms thumb travel.
 
 ## Do's and Don'ts
 
-### Do:
-- **Do** lead with the status chip, the hero profile and the circular start/stop; the first screen must answer "is it running?" and offer the toggle in one thumb.
-- **Do** keep the FlClash card rhythm: 30 dp cards, 14 dp gaps, soft e1 shadows, tonal tiles, one vivid green.
-- **Do** use the three-tab dock (概览 / 配置 / 设置), keep import a second-level page under 配置 and the logs one under 设置; the dashboard stays four cards.
-- **Do** derive every number from the CLI; the chart may sit at baseline when there is no traffic, but never invent a line.
-- **Do** follow system light/dark live and keep the status-bar and navigation-bar insets respected; the type scale is designed, not a global zoom.
-- **Do** use the bold Latin face for ASCII figures and the 0.35 dp semibold draw for Chinese headings; the system CJK has no bold face.
-- **Do** keep the autostart, hotspot, profile, node-latency, group-member, ruleset-entry, export and restart rows as whole-card targets with at least 48 dp controls.
-- **Do** store a selector switch per config revision and re-apply it as the selector `default` on the next start; a choice that no longer exists is ignored.
+### Do
+- **Do** answer "is it running?" on the first screen with the chip, profile, and the 80 dp control.
+- **Do** keep 配置 a first-class segmented root: 配置 / 订阅 / 节点, with import and export visible.
+- **Do** use grouped list surfaces and 64–72 dp rows; keep 48 dp touch targets.
+- **Do** use the Material 3 navigation bar and respect system insets.
+- **Do** derive every number from the CLI; keep the baseline honest.
+- **Do** use primary-container for selected/navigation state and error-container only for errors and destructive actions.
+- **Do** keep the back gesture and the bottom destination consistent on every sub-page.
+- **Do** keep the activity alive across `uiMode` and `fontScale` changes.
 
-### Don't:
-- **Don't** go back to the flat 16 dp Material 3 stack, hairline cards, the lower-third action row or the all-in-one log card; the owner rejected that world.
-- **Don't** add Proxies / Requests / Tools tabs, config editing, subscription filters or a template editor; 配置 is a list of saved profiles with clipboard or file import, export, switching, node selection and a subscription source list, while the module still owns parsing, validation, conversion, templates, deduplication, export writing and the restart. Node selection is limited to the selector groups the config already defines.
-- **Don't** use red for stop; stop is the green circular toggle. Red is for errors only.
-- **Don't** show PIDs, process IDs or the config revision; those stay in the CLI.
-- **Don't** use emoji, icon fonts or unicode symbols as icons; every mark is a drawn vector.
-- **Don't** fake bold by smearing the CJK; use size, colour and the 0.35 dp heading draw only.
-- **Don't** add glass, gradients, a second accent or a zero-offset neon halo.
-- **Don't** let the activity be recreated under the native window when `uiMode` or `fontScale` changes; the manifest declares both, and the font scale is absorbed without resizing the UI.
+### Don't
+- **Don't** hide import, export, subscriptions, or nodes behind a `⋯` menu.
+- **Don't** add Proxies / Requests / Tools tabs, config editing, subscription filters, or templates.
+- **Don't** use red for stop; stop is the primary toggle. Red is errors and destructive actions only.
+- **Don't** show PIDs, process IDs, or the config revision.
+- **Don't** use emoji, icon fonts, or unicode symbols as icons; every mark is drawn.
+- **Don't** fake bold by smearing CJK; use size, colour, and the 0.35 dp heading draw.
+- **Don't** add shadows, glass, gradients, decorative halos, or a second accent.
+- **Don't** let the activity be recreated under the native window on `uiMode` or `fontScale` changes.

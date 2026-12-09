@@ -1,64 +1,74 @@
 # sb4a Android app
 
-A FlClash-grammar dashboard for the `sb4a` root module. It does not reimplement
+A Material 3 control console for the `sb4a` root module. It does not reimplement
 anything: it runs `/data/adb/modules/sb4a/bin/sb4a` through `su` and renders the
 JSON it prints. The module and the CLI stay the source of truth.
 
 ## What it does
 
-- **概览** tab: a status card with the phase chip, the profile, the core's live
-  process and data memory and a large circular start/stop button; a
-  network-traffic card with real upload/download rates, totals and a 24-sample
-  line chart; an 出口 IP row; a restart row.
-- **配置** tab: the saved profiles as cards, the active one marked 当前. Tapping
-  another profile runs `sb4a config use <revision>`, which switches the active
-  generation and restarts a running core. The app bar's ⋯ menu holds 导入配置,
-  订阅, 节点延迟 and 导出配置; the page itself only lists profiles.
-- **节点延迟** page: one card per selector / urltest group with its current
-  selection, then one card per concrete outbound (tag, type, server:port) with
-  the delay at the right: green under 300 ms, amber under 1000 ms, red above or
-  on 超时. It tests on open and on the app bar refresh, up to 8 nodes at a time
-  through `sb4a delay`. The probe goes through the core's loopback Clash API, so
-  it measures the real outbound path. A stopped core shows 核心未运行，无法测速; a
-  config with no concrete outbounds shows an empty state. Tapping a group opens
-  its member list.
-- **代理组** page: the group header plus one card per member with its delay and
-  a 当前 pill on the selected one. Tapping a member of a selector runs
+- **概览** tab: a status card with the phase chip, the profile (tap the name to
+  jump to 配置), the core's live process and data memory and an 80 dp start/stop
+  button; a network-traffic card with real upload/download rates, totals and
+  honest chart baselines; a grouped list with the 出口 IP and 重启服务 rows.
+- **配置** is a segmented manager with three direct segments. Nothing lives
+  behind a `⋯` menu.
+- **配置 / 配置**: the saved profiles as a grouped list, the active one marked
+  当前. Tapping another profile runs `sb4a config use <revision>`, which switches
+  the active generation and restarts a running core. 导入配置 and 导出配置 are
+  visible above the list; the export warning says the file contains node
+  passwords.
+- **配置 / 订阅**: the subscription sources with node count and update age, a
+  当前 pill on the running source, and an app-bar plus that opens 添加订阅. The
+  add page has a name field, a URL field and 粘贴链接 (reads the Android
+  clipboard); 保存并更新 sends `{"name","url"}` to `sb4a sub add` over stdin, so
+  URLs and names never have to survive shell quoting. Tapping a source opens
+  订阅详情 with its template and host (the path and token are not displayed),
+  node count, traffic / expiry from `Subscription-Userinfo`, and buttons to
+  update, switch to the generated profile, or delete (two taps; the first tap
+  turns the text into a filled error-coloured confirmation). Format detection,
+  conversion and template rendering stay in the CLI.
+- **配置 / 节点**: the 代理组 · N section header carries 显示全部 / 收起: three
+  group rows by default, and the whole list expands in place under the same
+  header without the control moving. Below them, the concrete outbounds show
+  tag, type, server:port and delay at the right: green under 300 ms, amber under
+  1000 ms, red above or on 超时. Entry does not test; 开始测速 or the app bar
+  refresh runs `sb4a delay` across every node, probing up to 32 at a time in
+  parallel. The section header says switching happens through proxy groups. The
+  probe goes through the core's loopback Clash API, so it measures the real
+  outbound path. A stopped core shows 核心未运行，无法测速; a config
+  with no concrete outbounds shows an empty state. Tapping a group opens its
+  member list. Group members that are themselves groups show 代理组 and no fake
+  latency; a selector member shows 选择 and can be chosen.
+- **代理组** page: the group header plus a grouped list of members, with a 当前
+  pill on the selected one. Tapping a member of a selector runs
   `sb4a node select` (JSON over stdin); the CLI switches the running core and
   stores the choice per config revision, so it survives restarts. Urltest groups
   are read-only. Group tags from subscriptions often carry emoji; the bundled
   fonts have no outline emoji, so emoji are stripped for display while the
   original tag is still sent to the CLI.
-- **订阅** in the 配置 app bar menu opens the subscription list: name, node count and update
-  age, with a 当前 pill when that source is the running profile. The app bar's
-  plus opens 添加订阅: a name field, a URL field and 粘贴链接 (reads the Android
-  clipboard). 保存并更新 sends `{"name","url"}` to `sb4a sub add` over stdin, so
-  URLs and names never have to survive shell quoting. Tapping a source opens
-  订阅详情 with its template and host (the path and token are not displayed),
-  node count, traffic / expiry from `Subscription-Userinfo`, and buttons to
-  update, switch to the generated profile, or delete (two taps). Format
-  detection, conversion and template rendering stay in the CLI.
-- **设置** tab: the autostart switch, a 热点共享 switch, a 规则集 row that opens
-  the ruleset page, a 日志 row that opens the logs as a second-level page (with
-  a back button, the Android system back action and the same app bar; on a root
-  page the system back action exits the app), and an about card. The ruleset
-  page lists what the current config references — tag, source and size, with
-  已缓存 / 远程 / 未缓存 — from `sb4a ruleset status`, and its 更新全部规则集
-  button runs `sb4a ruleset update`; a running core keeps the old files until it
-  restarts, and the success banner says so.
-- The import page reads the clipboard and shows only its size. 导入配置 pipes
-  the text to `sb4a config import`; the module validates, applies, registers the
+- **设置** has three sections. 连接 holds the autostart switch, the 热点共享
+  switch and, when sharing is on and the core is connected, a 重新应用共享规则
+  row. 维护 holds the 规则集 page and the 日志 page. 关于 shows the app version
+  and license. The logs open as a second-level page with a back button and the
+  Android system back action; on a root page the system back action exits the
+  app. The ruleset page lists what the current config references — tag, source
+  and size, with 已缓存 / 远程 / 未缓存 — from `sb4a ruleset status`, and its
+  更新全部规则集 button runs `sb4a ruleset update`; a running core keeps the old
+  files until it restarts, and the success banner says so.
+- The import page reads the clipboard and shows only its size. 导入配置 pipes the
+  text to `sb4a config import`; the module validates, applies, registers the
   config as a named profile and restarts a running core without dropping the
   previous profile. Below the clipboard card, 从文件导入 lists the `.json` files
   in `Download/sb4a` from `sb4a config exports`; a tap sends only the file name
   as JSON to `sb4a config import --file`, so shell quoting never touches it. A
-  successful import returns to 配置 with a 配置已导入 banner; failures stay on the
-  page with a mapped Chinese message. The config is never previewed or uploaded;
-  the pending text lives in memory only and is cleared when the page closes.
-- 导出配置 in the 配置 app bar menu runs `sb4a config export --save`. The CLI writes the
-  active snapshot to `Download/sb4a/sb4a-<name>-<revision prefix>.json`; the app
-  never touches the bytes. The menu notes that the file contains node passwords,
-  and the success banner shows its name.
+  successful import returns to the 配置 segment with a 配置已导入 banner;
+  failures stay on the page with a mapped Chinese message. The config is never
+  previewed or uploaded; the pending text lives in memory only and is cleared
+  when the page closes.
+- 导出配置 runs `sb4a config export --save`. The CLI writes the active snapshot to
+  `Download/sb4a/sb4a-<name>-<revision prefix>.json`; the app never touches the
+  bytes. The button sits next to 导入配置, and the note says the file contains
+  node passwords.
 - The 热点共享 switch in 设置 toggles `sb4a share on|off`. Sharing is
   transparent: the CLI adds a TPROXY inbound and firewall / policy-routing rules,
   so devices on the phone's hotspot need no proxy settings and TCP / UDP and
@@ -67,18 +77,19 @@ JSON it prints. The module and the CLI stay the source of truth.
   proxy port are dropped, and IPv4 is required while IPv6 is best-effort. The
   switch reads `enabled` from `sb4a share status` when 设置 opens, on the app bar
   refresh and every 10 s while 设置 stays open, so a change made by the CLI shows
-  up without another tap; the core's phase comes from the separate 10 s status
-  poll. Its subtitle reads 已开启，热点设备自动分流
-  when on, 已开启，核心未运行 when the preference is on but the core is down, and
-  热点设备连接后自动分流 when off. When sharing is on and the core is connected, a
-  重新应用共享规则 button runs `sb4a share refresh`; use it after switching Wi-Fi or
-  mobile data so the uplink exclusion follows the new default route. Every device on the hotspot shares the exit, so
-  it should not be enabled on a public hotspot. ICMP is not proxied. Toggling
-  may restart or start the core, so the app shows the global busy bar.
+  up without another tap; the core's phase comes from the pushed status stream.
+  Its subtitle reads 已开启，热点设备自动分流 when on, 已开启，核心未运行
+  when the preference is on but the core is down, 热点设备连接后自动分流 when
+  off, and 正在读取… while the status is loading. When sharing is on and the core
+  is connected, a 重新应用共享规则 row runs `sb4a share refresh`; use it after
+  switching Wi-Fi or mobile data so the uplink exclusion follows the new default
+  route. Every device on the hotspot shares the exit, so it should not be enabled
+  on a public hotspot. ICMP is not proxied. Toggling may restart or start the
+  core, so the app shows the global busy bar.
 - The ruleset page reads `sb4a ruleset status` on open and on the app bar
   refresh. 更新全部规则集 runs `sb4a ruleset update` and shows 正在更新… while it
   downloads. A running core keeps the old rules until it restarts; the success
-  banner says so. The button is disabled while any command runs.
+  banner says so.
 - The logs page shows the last 300 lines of `core.log` in a full-height card.
 - The 出口 IP row shows what the internet sees as the current exit: the country
   code and address come from `sb4a ip`, which follows the device's route
@@ -87,11 +98,22 @@ JSON it prints. The module and the CLI stay the source of truth.
   start/stop/restart, after a switch or import, on the app bar refresh and every
   60 s. The last IP stays visible while a re-check runs; a failure reads 识别失败
   in the row instead of raising a banner.
-- Pulls status every 10 seconds; the 10 s poll is silent — no progress bar and
-  controls stay enabled. A tap made while it is in flight is queued and runs as
-  soon as the poll returns. The app bar action is contextual: refresh on
-  概览/设置 and the node-latency, ruleset and logs pages, a plus that opens
-  import on 配置, and no action on the group page.
+- Talks to one long-lived `sb4a bridge` process, started through `su` at launch.
+  The bridge pushes the full status once per second over NDJSON on
+  stdin/stdout, so there is no status polling and no `su` per command. Commands
+  are argv vectors against the same binary; no shell is involved. Reads
+  (profiles, subscriptions, nodes, exports, rulesets, share status, logs) never
+  lock the UI: a tap preempts the read and runs immediately; the read's late
+  answer is discarded by a command generation. Only mutating commands dim the
+  page. If the bridge exits, the app reconnects and the status stream resumes.
+  The app bar action is contextual: refresh on 概览 / 设置 / 日志 / 规则集, a plus
+  on 订阅, refresh on 节点, and no action on the 配置 segment, import, group,
+  subscription detail or add.
+- A latency batch can take a while. Navigation and the visible controls stay
+  enabled during it; state-changing taps are queued and run when the batch
+  returns, and a toast says 测速进行中，操作已排队 so nothing is silently
+  dropped. Selecting a node moves the 当前 pill immediately and rolls it back
+  if the CLI rejects the switch.
 - Follows the system light/dark theme and the system status/navigation-bar
   insets. The type scale is the app's own; the Android font scale is not applied
   as a global zoom.
@@ -99,24 +121,24 @@ JSON it prints. The module and the CLI stay the source of truth.
   deliberately does not surface diagnostic noise.
 
 The traffic rates are derived from the CLI's cumulative `stats.tx` / `stats.rx`
-at each 10 s poll. The chart has an 8 KB/s floor, keeps 24 samples and always
-draws its baseline. The tiles' 总计 values are the same cumulative proxy
-counters; the CLI's direct counters are not shown. Before the second sample,
-or when the CLI returns no stats, the rate/total read `—` rather than a
-measured zero.
+in the pushed status sample (rootbox produces the counters once per second). The
+chart has an 8 KB/s floor, keeps 24 samples and always draws its baseline. The
+columns' 总计 values are the same cumulative proxy counters; the CLI's direct
+counters are not shown. Before the second sample, or when the CLI returns no
+stats, the rate reads `—` rather than a measured zero.
 
 The status card shows two memory figures from the PID the CLI reports for the
-core, read from `/proc/<pid>/status` in the same status command. 进程内存 is
-the whole process's `VmRSS`, including the Go binary's mapped code pages;
-数据内存 is its `RssAnon`, the heap, stacks and buffers actually used by the
-core (the current build is about 19 MB of the ~55 MB process figure). Both read
-`—` when the core is stopped or the PID cannot be read. The app never reads
-`/proc` itself; the root shell command does.
+core, read by the bridge from `/proc/<pid>/status`. 进程内存 is the
+whole process's `VmRSS`, including the Go binary's mapped code pages; 数据内存 is
+its `RssAnon`, the heap, stacks and buffers actually used by the core (the
+current build is about 19 MB of the ~55 MB process figure). Both read `—` when
+the core is stopped or the PID cannot be read. The app never reads `/proc`
+itself; the root shell command does.
 
 Config import reads `ClipboardManager` through JNI and caps the text at 8 MB
-(the CLI's `MAX_CONFIG_BYTES`). The text is written to `su -c sb4a config
-import`'s stdin in a worker thread; there is no temp file. The import page shows
-only the byte size, never the config body.
+(the CLI's `MAX_CONFIG_BYTES`). The text is written to `su -c sb4a config import`'s
+stdin in a worker thread; there is no temp file. The import page shows only the
+byte size, never the config body.
 
 The activity declares `uiMode|fontScale` in `configChanges`: a system theme or
 font-scale change is absorbed in place, never recreated under the native window.
@@ -165,6 +187,9 @@ starts the activity on the phone (override `ANDROID_SERIAL` if needed).
   the profile use `/system/fonts/DroidSans-Bold.ttf`. There is no bold CJK face
   on the platform, so the Chinese headings get a 0.35 dp second pass. egui's
   bundled fonts still supply the Latin mono (Hack) for the log.
-- The green is the sb4a brand; FlClash's orange is not imported.
+- Visual system: Material 3 green, a full-width navigation bar and grouped
+  lists; no card shadows. The chosen composition is
+  `.impeccable/mocks/decision/canon.html`; the craft reference is Android
+  Settings / Material 3.
 - Design system: `DESIGN.md`; sidecar `.impeccable/design.json`; device captures
-  in `.impeccable/review/`.
+  in `.impeccable/review/canon-*.png`.
