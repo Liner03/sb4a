@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+yaml-rust.workspace = true
 sha2.workspace = true
 hex.workspace = true
 libc.workspace = true

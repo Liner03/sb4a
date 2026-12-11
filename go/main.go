@@ -112,6 +112,19 @@ func run(configPath, assetsPath, pidPath, readyPath, stopPath string, supervisor
 	if err = instance.Start(); err != nil {
 		return err
 	}
+	tailscaleDir := filepath.Dir(stopPath)
+	clearTailscaleRuntime(tailscaleDir)
+	tailscaleInitialized := make(chan struct{})
+	tailscaleDone := make(chan struct{})
+	go runTailscale(ctx, instance.Endpoint(), options.Endpoints, tailscaleDir, tailscaleInitialized, tailscaleDone)
+	// Cancel and wait for the status/command cleanup on every return path, so
+	// the auth-URL file cannot outlive rootbox when the ready file cannot be
+	// written.
+	defer func() {
+		cancel()
+		<-tailscaleDone
+	}()
+	<-tailscaleInitialized
 	if err = os.WriteFile(readyPath, []byte("ready"), 0o600); err != nil {
 		return err
 	}
@@ -119,5 +132,8 @@ func run(configPath, assetsPath, pidPath, readyPath, stopPath string, supervisor
 
 	go metrics.report(ctx, options.Outbounds, options.Endpoints, stopPath, supervisorPID)
 	<-ctx.Done()
+	// Wait for the status/command cleanup before the process exits, so the
+	// auth-URL file cannot outlive rootbox.
+	<-tailscaleDone
 	return nil
 }

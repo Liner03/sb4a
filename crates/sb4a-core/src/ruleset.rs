@@ -246,6 +246,104 @@ pub fn download_from(
     ensure_from(&assets, family, code, url)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RulesetInfo {
+    pub tag: String,
+    pub source: String,
+    /// `geosite` / `geoip` / `asn` for aliases, `local` for a file, `remote`
+    /// for a URL the core downloads itself.
+    pub kind: String,
+    pub cached: bool,
+    pub bytes: u64,
+}
+
+/// Status of every ruleset the active config references. Local aliases are
+/// module-managed and get a cached size; remote rulesets are downloaded by the
+/// core at start, so the module cannot report their cache state.
+pub fn status(runtime: &Runtime) -> Vec<RulesetInfo> {
+    let Ok((revision, snapshot)) = runtime.current() else {
+        return Vec::new();
+    };
+    let Some(snapshot) = snapshot else {
+        return Vec::new();
+    };
+    let assets = runtime.path(&["generations", &revision, "assets"]);
+    statuses(&snapshot.config, &assets)
+}
+
+fn statuses(config: &serde_json::Value, assets: &Path) -> Vec<RulesetInfo> {
+    let Some(items) = config
+        .get("route")
+        .and_then(|route| route.get("rule_set"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(object) = item.as_object() else {
+            continue;
+        };
+        let tag = object
+            .get("tag")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let kind = object
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        match kind {
+            "local" => {
+                let Some(source) = object.get("path").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                if let Some((family, code)) = parse_alias(source) {
+                    let path = cached_path(assets, family, &code);
+                    let bytes = path.metadata().map(|meta| meta.len()).unwrap_or(0);
+                    out.push(RulesetInfo {
+                        tag,
+                        source: source.to_owned(),
+                        kind: family.to_owned(),
+                        cached: path.is_file(),
+                        bytes,
+                    });
+                } else {
+                    let path = Path::new(source);
+                    let path = if path.is_absolute() {
+                        path.to_path_buf()
+                    } else {
+                        assets.join(path)
+                    };
+                    let bytes = path.metadata().map(|meta| meta.len()).unwrap_or(0);
+                    out.push(RulesetInfo {
+                        tag,
+                        source: source.to_owned(),
+                        kind: "local".to_owned(),
+                        cached: path.is_file(),
+                        bytes,
+                    });
+                }
+            }
+            "remote" => {
+                out.push(RulesetInfo {
+                    tag,
+                    source: object
+                        .get("url")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    kind: "remote".to_owned(),
+                    cached: false,
+                    bytes: 0,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// List the cached rulesets as `family/code`, for `sb4a ruleset list`.
 pub fn list_cached(runtime: &Runtime) -> Vec<String> {
     let (revision, _) = match runtime.current() {
@@ -332,6 +430,36 @@ mod tests {
         );
         assert_eq!(config["route"]["rule_set"][0]["format"], "binary");
         assert_eq!(config["route"]["rule_set"][1]["path"], "/abs/other.srs");
+        let _ = std::fs::remove_dir_all(&assets);
+    }
+
+    #[test]
+    fn reports_cached_sizes_and_remote_sources() {
+        let assets = temp_assets();
+        let cached = cached_path(&assets, "geosite", "cn");
+        atomic::private_dir(cached.parent().unwrap()).unwrap();
+        atomic::write(&cached, b"SRS\x02zzzz", 0o600).unwrap();
+        let manual = assets.join("../files/manual.srs");
+        std::fs::create_dir_all(manual.parent().unwrap()).unwrap();
+        std::fs::write(&manual, b"abcd").unwrap();
+        let config = serde_json::json!({"route": {"rule_set": [
+            {"type": "local", "tag": "cn", "path": "geosite:cn"},
+            {"type": "local", "tag": "manual", "path": "../files/manual.srs"},
+            {"type": "remote", "tag": "online", "url": "https://example.com/a.srs"}
+        ]}});
+        let infos = statuses(&config, &assets);
+        assert_eq!(infos.len(), 3);
+        assert_eq!(infos[0].tag, "cn");
+        assert_eq!(infos[0].kind, "geosite");
+        assert!(infos[0].cached);
+        assert_eq!(infos[0].bytes, 8);
+        assert_eq!(infos[1].tag, "manual");
+        assert_eq!(infos[1].kind, "local");
+        assert!(infos[1].cached);
+        assert_eq!(infos[1].bytes, 4);
+        assert_eq!(infos[2].tag, "online");
+        assert_eq!(infos[2].kind, "remote");
+        assert!(!infos[2].cached);
         let _ = std::fs::remove_dir_all(&assets);
     }
 

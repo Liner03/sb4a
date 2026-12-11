@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"syscall"
 	"time"
@@ -17,7 +16,11 @@ import (
 const statsPrefix = "WANBOX_STATS:"
 
 type sampler struct {
-	stats *v2rayapi.StatsService
+	stats         *v2rayapi.StatsService
+	totalTx       int64
+	totalRx       int64
+	totalDirectTx int64
+	totalDirectRx int64
 }
 
 type sample struct {
@@ -29,10 +32,9 @@ type sample struct {
 }
 
 // QueryStats resets the counters, so every routed tag is read once per sample.
-func (s *sampler) query(tags []string, direction string, elapsed float64) int64 {
-	if elapsed <= 0 || math.IsNaN(elapsed) || math.IsInf(elapsed, 0) {
-		return 0
-	}
+// The returned value is the delta since the previous sample; the caller
+// accumulates it so the app sees totals and can derive a rate.
+func (s *sampler) query(tags []string, direction string) int64 {
 	var bytes int64
 	for _, tag := range tags {
 		resp, err := s.stats.GetStats(context.Background(), &v2rayapi.GetStatsRequest{
@@ -43,7 +45,7 @@ func (s *sampler) query(tags []string, direction string, elapsed float64) int64 
 			bytes += resp.Stat.Value
 		}
 	}
-	return int64(float64(bytes) / elapsed)
+	return bytes
 }
 
 func (s *sampler) report(ctx context.Context, outbounds []option.Outbound, endpoints []option.Endpoint, stopPath string, supervisorPID int) {
@@ -54,8 +56,7 @@ func (s *sampler) report(ctx context.Context, outbounds []option.Outbound, endpo
 	} else if len(direct) > 0 {
 		tag = direct[0]
 	}
-	last := time.Now()
-	ticker := time.NewTicker(5 * time.Second) // same cadence as the supervisor's STATS_MIN_INTERVAL
+	ticker := time.NewTicker(1 * time.Second) // same cadence as the supervisor's STATS_MIN_INTERVAL
 	defer ticker.Stop()
 	for {
 		select {
@@ -66,14 +67,16 @@ func (s *sampler) report(ctx context.Context, outbounds []option.Outbound, endpo
 				syscall.Kill(os.Getpid(), syscall.SIGTERM)
 				return
 			}
-			elapsed := time.Since(last).Seconds()
-			last = time.Now()
+			s.totalTx += s.query(proxy, "uplink")
+			s.totalRx += s.query(proxy, "downlink")
+			s.totalDirectTx += s.query(direct, "uplink")
+			s.totalDirectRx += s.query(direct, "downlink")
 			payload, err := json.Marshal(sample{
 				Tag:      tag,
-				Tx:       s.query(proxy, "uplink", elapsed),
-				Rx:       s.query(proxy, "downlink", elapsed),
-				DirectTx: s.query(direct, "uplink", elapsed),
-				DirectRx: s.query(direct, "downlink", elapsed),
+				Tx:       s.totalTx,
+				Rx:       s.totalRx,
+				DirectTx: s.totalDirectTx,
+				DirectRx: s.totalDirectRx,
 			})
 			if err == nil {
 				fmt.Println(statsPrefix + string(payload))

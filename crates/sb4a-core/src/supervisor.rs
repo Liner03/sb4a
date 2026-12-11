@@ -10,7 +10,7 @@ use crate::process;
 use crate::runtime::Runtime;
 use crate::snapshot::Snapshot;
 use crate::state::{ProcessIdentity, State, Stats};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 pub const STATS_PREFIX: &str = "WANBOX_STATS:";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const READY_POLL: Duration = Duration::from_millis(100);
-const STATS_MIN_INTERVAL: Duration = Duration::from_secs(5);
+const STATS_MIN_INTERVAL: Duration = Duration::from_secs(1);
 const STOP_TIMEOUT: Duration = Duration::from_secs(25);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RETRIES: u32 = 3;
@@ -85,6 +85,12 @@ impl Supervisor {
     /// Run until stopped. Retries the core with 1/2/4 s backoff.
     pub fn run(&self, revision: &str, snapshot: &Snapshot) -> Result<(), Code> {
         self.runtime.init().map_err(|_| error::STATE_WRITE_FAILED)?;
+        // Clear rules left by a supervisor killed without Drop before the new
+        // TUN exists; otherwise they would point at a dead core or an empty
+        // table. Share rules are normally replaced by its own guard later, but
+        // a start that fails before that would leave the old TPROXY chain.
+        crate::share::routing_remove(&self.runtime);
+        crate::dns::routing_remove();
         process::independent_cgroup()?;
         let supervisor = process::identity(std::process::id() as i32)?;
         {
@@ -125,6 +131,16 @@ impl Supervisor {
                     });
                     return Err(code);
                 }
+                Err(code) if code == error::SHARE_ROUTING_FAILED => {
+                    // Not a transient core crash: retrying cannot install
+                    // kernel rules the device does not have.
+                    self.update(|state| {
+                        state.phase = "failed".into();
+                        state.error = "share_routing_failed".into();
+                    });
+                    self.runtime.record_event("share_routing_failed");
+                    return Err(code);
+                }
                 Err(_) if attempt < MAX_RETRIES => {
                     self.update(|state| {
                         state.phase = "starting".into();
@@ -152,7 +168,7 @@ impl Supervisor {
         for plugin in &snapshot.plugins {
             plugins.push(self.spawn_plugin(&generation, plugin)?);
         }
-        let result = self.spawn_core(&generation);
+        let result = self.spawn_core(&generation, revision);
         for mut child in plugins {
             let _ = child.kill();
             let _ = child.wait();
@@ -200,7 +216,7 @@ impl Supervisor {
         command.spawn().map_err(|_| error::CORE_START_FAILED)
     }
 
-    fn spawn_core(&self, generation: &std::path::Path) -> Result<(), Code> {
+    fn spawn_core(&self, generation: &std::path::Path, revision: &str) -> Result<(), Code> {
         let binary = self.runtime.module_dir().join("bin/rootbox");
         let assets = generation.join("assets");
         // `geosite:cn`-style aliases only resolve once the .srs is on disk, so
@@ -212,6 +228,17 @@ impl Supervisor {
         .map_err(|_| error::CONFIG_MISSING)?;
         crate::ruleset::prepare(&assets, &mut config)?;
         crate::endpoint::prepare(self.runtime.root(), &mut config)?;
+        // The CLI's latency checks need a loopback controller; overwrite any
+        // imported clash_api so it cannot expose a routable socket.
+        crate::clash::install(&self.runtime, &mut config)?;
+        crate::selection::apply(
+            &crate::selection::load(&self.runtime),
+            revision,
+            &mut config,
+        );
+        let share = crate::share::load(&self.runtime);
+        crate::share::install(&mut config, share.enabled);
+        let _routing = crate::share::RoutingGuard::start(Arc::clone(&self.runtime), share.enabled)?;
         let effective = generation.join("run/effective.json");
         crate::atomic::write_json(&effective, &config).map_err(|_| error::STATE_WRITE_FAILED)?;
         // The core writes its diagnostics here; without it a bad config only
@@ -238,11 +265,22 @@ impl Supervisor {
             .env("WANBOX_MODULE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::from(core_log));
+            .stderr(Stdio::piped());
         process::parent_death_signal(&mut command);
         let mut child = command.spawn().map_err(|_| error::CORE_START_FAILED)?;
         let identity = process::identity(child.id() as i32)?;
         self.update(|state| state.core = identity.clone());
+
+        // Filter the core's stderr on the way into the log instead of only
+        // when the CLI reads it back: the one-time Tailscale login URL must
+        // not sit in `core.log` (or its rotations) at rest.
+        let mut log = core_log;
+        let stderr = child.stderr.take().ok_or(error::CORE_START_FAILED)?;
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let _ = writeln!(log, "{}", redact_auth_url(&line));
+            }
+        });
 
         let stdout = child.stdout.take().ok_or(error::CORE_START_FAILED)?;
         let stats_state = Arc::clone(&self.state);
@@ -269,6 +307,15 @@ impl Supervisor {
                 }
                 last = Instant::now();
                 let mut state = stats_state.lock().expect("state lock");
+                let unchanged = state.stats.as_ref().is_some_and(|current| {
+                    current.tx == stats.tx
+                        && current.rx == stats.rx
+                        && current.direct_tx == stats.direct_tx
+                        && current.direct_rx == stats.direct_rx
+                });
+                if unchanged {
+                    continue;
+                }
                 state.stats = Some(stats);
                 let _ = stats_runtime.write_state(&state);
             }
@@ -280,9 +327,13 @@ impl Supervisor {
                 process::terminate(&identity).ok();
                 let _ = child.wait();
                 let _ = reader.join();
+                remove_tailscale_runtime(&self.runtime);
                 return Ok(());
             }
             if self.runtime.path(&["runtime", "ready"]).exists() {
+                // Keep the phone's own DNS inside the TUN before reporting the
+                // core as connected; Drop removes the mark when it exits.
+                let _dns = crate::dns::RoutingGuard::start(&self.runtime, &config);
                 self.update(|state| {
                     if state.phase != "connected" {
                         state.phase = "connected".into();
@@ -307,6 +358,7 @@ impl Supervisor {
                     state.core = ProcessIdentity::default();
                     state.stats = None;
                 });
+                remove_tailscale_runtime(&self.runtime);
                 return match status {
                     // Asked to stop: not a failure.
                     None => Ok(()),
@@ -319,6 +371,7 @@ impl Supervisor {
                 process::terminate(&identity).ok();
                 let _ = child.wait();
                 let _ = reader.join();
+                remove_tailscale_runtime(&self.runtime);
                 return Err(error::STARTUP_TIMEOUT);
             }
             std::thread::sleep(READY_POLL);
@@ -329,6 +382,9 @@ impl Supervisor {
     pub fn stop(runtime: &Runtime) -> Result<(), Code> {
         let state = runtime.status();
         if !process::same_process(&state.supervisor) && !process::same_process(&state.core) {
+            remove_tailscale_runtime(runtime);
+            crate::share::routing_remove(runtime);
+            crate::dns::routing_remove();
             return Ok(());
         }
         crate::atomic::write(&runtime.path(&["runtime", "stop"]), b"stop", 0o600)
@@ -343,6 +399,7 @@ impl Supervisor {
         while Instant::now() < deadline {
             if !process::same_process(&state.supervisor) && !process::same_process(&state.core) {
                 let _ = std::fs::remove_file(runtime.path(&["runtime", "ready"]));
+                remove_tailscale_runtime(runtime);
                 let mut final_state = runtime.read_state();
                 final_state.schema_version = crate::state::PROTOCOL_VERSION;
                 final_state.phase = "stopped".into();
@@ -354,11 +411,64 @@ impl Supervisor {
                 final_state.error.clear();
                 let _ = runtime.write_state(&final_state);
                 runtime.record_event("core_stopped");
+                crate::share::routing_remove(runtime);
+                crate::dns::routing_remove();
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         Err(error::CLEANUP_TIMEOUT)
+    }
+}
+
+/// sing-box logs the one-time Tailscale login URL on stderr; that URL is a
+/// credential. Keep the explanatory line, drop the URL token, both on the way
+/// into `core.log` and when the CLI reads it back.
+pub fn redact_auth_url(line: &str) -> String {
+    const MARKERS: [&str; 2] = ["Waiting for authentication: ", "AuthURL is "];
+    for marker in MARKERS {
+        let Some(position) = line.find(marker) else {
+            continue;
+        };
+        let start = position + marker.len();
+        let rest = &line[start..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = &rest[..end];
+        if !(token.starts_with("https://") || token.starts_with("http://")) {
+            continue;
+        }
+        let mut out = String::with_capacity(line.len());
+        out.push_str(&line[..start]);
+        out.push_str("[redacted]");
+        out.push_str(&rest[end..]);
+        return out;
+    }
+    line.to_owned()
+}
+
+/// The status file contains rootbox's one-time Tailscale login URL. rootbox
+/// removes it on a normal exit; this is the backstop for a killed core and
+/// for temp files left by a crashed status write.
+fn remove_tailscale_runtime(runtime: &Runtime) {
+    let dir = runtime.path(&["runtime"]);
+    for name in [
+        "tailscale.json",
+        "tailscale.cmd",
+        "tailscale.cmd.processing",
+        "tailscale.result",
+    ] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tailscale-")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 }
 
@@ -380,6 +490,7 @@ pub fn check_generation(runtime: &Runtime, revision: &str) -> Result<(), Code> {
             .map_err(|_| error::CONFIG_MISSING)?;
     crate::ruleset::prepare(&assets, &mut resolved)?;
     crate::endpoint::prepare(runtime.root(), &mut resolved)?;
+    crate::share::install(&mut resolved, crate::share::load(runtime).enabled);
     let checked = generation.join("run/checked.json");
     crate::atomic::write_json(&checked, &resolved).map_err(|_| error::STATE_WRITE_FAILED)?;
     let output = Command::new(runtime.module_dir().join("bin/rootbox"))
@@ -407,4 +518,36 @@ pub fn generation_dir(runtime: &Runtime, revision: &str) -> PathBuf {
 
 pub fn cleanup_wait() -> Duration {
     CLEANUP_TIMEOUT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tailscale_runtime_files_are_removed() {
+        let base = std::env::temp_dir().join(format!("sb4a-supervisor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let runtime = Runtime::new(base.join("data"), base.join("module"));
+        runtime.init().unwrap();
+        let dir = runtime.path(&["runtime"]);
+        for name in [
+            "tailscale.json",
+            "tailscale.cmd",
+            "tailscale.cmd.processing",
+            "tailscale.result",
+            ".tailscale-1",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("core.log"), b"keep").unwrap();
+        remove_tailscale_runtime(&runtime);
+        assert!(!dir.join("tailscale.json").exists());
+        assert!(!dir.join("tailscale.cmd").exists());
+        assert!(!dir.join("tailscale.cmd.processing").exists());
+        assert!(!dir.join("tailscale.result").exists());
+        assert!(!dir.join(".tailscale-1").exists());
+        assert!(dir.join("core.log").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

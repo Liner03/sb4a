@@ -1,0 +1,66 @@
+[package]
+name = "sb4a-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "sb4a Android management UI"
+
+[lib]
+crate-type = ["cdylib"]
+
+# Standalone: the module workspace is pinned to Rust 1.83, the GUI needs newer.
+[workspace]
+
+[dependencies]
+android_logger = "0.15"
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }
+jni = "0.21"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winit = { version = "0.30.13", default-features = false, features = ["android-native-activity", "rwh_06"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+[package.metadata.android]
+package = "cc.lin.sb4a"
+apk_name = "sb4a"
+build_targets = ["aarch64-linux-android"]
+resources = "res"
+strip = "strip"
+
+[package.metadata.android.sdk]
+min_sdk_version = 29
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "sb4a"
+icon = "@mipmap/ic_launcher"
+has_code = false
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+# Keep the activity alive when the system flips dark/light or changes the font
+# scale; the app reads the night mode and repaints. The font scale is not a
+# global zoom. Without these the activity is recreated under the native window
+# and the old surface goes black.
+config_changes = "orientation|keyboardHidden|screenSize|uiMode|fontScale"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "sb4a_app"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]

@@ -240,6 +240,9 @@ impl Runtime {
         if let Ok(raw) = fs::read(self.path(&["previous"])) {
             keep.push(String::from_utf8_lossy(&raw).trim().to_string());
         }
+        for profile in crate::profiles::load(self).profiles {
+            keep.push(profile.revision);
+        }
         let Ok(entries) = fs::read_dir(self.path(&["generations"])) else {
             return;
         };

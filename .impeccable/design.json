@@ -1,0 +1,789 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-07T01:30:00+08:00",
+  "title": "Design System: sb4a",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "sb4a Green",
+        "canonical": "#006D3B",
+        "tonalRamp": [
+          "#006D3B",
+          "#00522C",
+          "#00391D",
+          "#00210E",
+          "#006D3B",
+          "#7FDB9C",
+          "#A6F2BC",
+          "#FFFFFF"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "On Primary",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#FFFFFF",
+          "#CDCDCD",
+          "#9B9B9B",
+          "#696969",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF"
+        ]
+      },
+      "primary-container": {
+        "role": "primary",
+        "displayName": "Green Container",
+        "canonical": "#A6F2BC",
+        "tonalRamp": [
+          "#A6F2BC",
+          "#7AD596",
+          "#4FB873",
+          "#2B9A52",
+          "#A6F2BC",
+          "#C3F7D2",
+          "#E1FBE8",
+          "#FFFFFF"
+        ]
+      },
+      "on-primary-container": {
+        "role": "primary",
+        "displayName": "On Green Container",
+        "canonical": "#00210E",
+        "tonalRamp": [
+          "#00210E",
+          "#001A0B",
+          "#001408",
+          "#000D05",
+          "#00210E",
+          "#596B5F",
+          "#ACB5AF",
+          "#FFFFFF"
+        ]
+      },
+      "primary-dark": {
+        "role": "primary",
+        "displayName": "sb4a Green Dark",
+        "canonical": "#7FDB9C",
+        "tonalRamp": [
+          "#7FDB9C",
+          "#66B77E",
+          "#4D9363",
+          "#346F48",
+          "#7FDB9C",
+          "#A6E8BB",
+          "#CFF4D9",
+          "#FFFFFF"
+        ]
+      },
+      "on-primary-dark": {
+        "role": "primary",
+        "displayName": "On Primary Dark",
+        "canonical": "#00391D",
+        "tonalRamp": [
+          "#00391D",
+          "#002E17",
+          "#002311",
+          "#00170B",
+          "#00391D",
+          "#596B5F",
+          "#ACB5AF",
+          "#FFFFFF"
+        ]
+      },
+      "primary-container-dark": {
+        "role": "primary",
+        "displayName": "Green Container Dark",
+        "canonical": "#00522C",
+        "tonalRamp": [
+          "#00522C",
+          "#004324",
+          "#00341B",
+          "#002512",
+          "#00522C",
+          "#637C6D",
+          "#B1BDB6",
+          "#FFFFFF"
+        ]
+      },
+      "on-primary-container-dark": {
+        "role": "primary",
+        "displayName": "On Green Container Dark",
+        "canonical": "#A6F2BC",
+        "tonalRamp": [
+          "#A6F2BC",
+          "#85C29A",
+          "#649178",
+          "#436055",
+          "#A6F2BC",
+          "#C3F7D2",
+          "#E1FBE8",
+          "#FFFFFF"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Day Surface",
+        "canonical": "#F7FBF4",
+        "tonalRamp": [
+          "#F7FBF4",
+          "#C6C9C3",
+          "#979A95",
+          "#686B67",
+          "#F7FBF4",
+          "#F9FCF7",
+          "#FCFDFA",
+          "#FFFFFF"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Night Surface",
+        "canonical": "#0F1511",
+        "tonalRamp": [
+          "#0F1511",
+          "#0C110E",
+          "#090D0A",
+          "#060907",
+          "#0F1511",
+          "#5E6B60",
+          "#AEB7AE",
+          "#FFFFFF"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Day Surface Container",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#FFFFFF",
+          "#CDCDCD",
+          "#9B9B9B",
+          "#696969",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Night Surface Container",
+        "canonical": "#1A211B",
+        "tonalRamp": [
+          "#1A211B",
+          "#151A16",
+          "#101411",
+          "#0B0D0B",
+          "#1A211B",
+          "#69716A",
+          "#B4B9B3",
+          "#FFFFFF"
+        ]
+      },
+      "tone": {
+        "role": "neutral",
+        "displayName": "Day Surface Container High",
+        "canonical": "#EDF4EA",
+        "tonalRamp": [
+          "#EDF4EA",
+          "#BEC4BB",
+          "#90958D",
+          "#626662",
+          "#EDF4EA",
+          "#F2F7F0",
+          "#F8FAF6",
+          "#FFFFFF"
+        ]
+      },
+      "tone-dark": {
+        "role": "neutral",
+        "displayName": "Night Surface Container High",
+        "canonical": "#242C25",
+        "tonalRamp": [
+          "#242C25",
+          "#1D241E",
+          "#161C17",
+          "#0F1310",
+          "#242C25",
+          "#6A726B",
+          "#B5BAB4",
+          "#FFFFFF"
+        ]
+      },
+      "tone2": {
+        "role": "neutral",
+        "displayName": "Day Surface Container Highest",
+        "canonical": "#E1E9DE",
+        "tonalRamp": [
+          "#E1E9DE",
+          "#B4BBB1",
+          "#878D85",
+          "#5A5F59",
+          "#E1E9DE",
+          "#EBF0E8",
+          "#F5F8F3",
+          "#FFFFFF"
+        ]
+      },
+      "tone2-dark": {
+        "role": "neutral",
+        "displayName": "Night Surface Container Highest",
+        "canonical": "#2F382F",
+        "tonalRamp": [
+          "#2F382F",
+          "#262D26",
+          "#1D221E",
+          "#141715",
+          "#2F382F",
+          "#717A72",
+          "#B8BDB7",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface": {
+        "role": "neutral",
+        "displayName": "Day On Surface",
+        "canonical": "#191D18",
+        "tonalRamp": [
+          "#191D18",
+          "#141714",
+          "#0F110F",
+          "#0A0B0A",
+          "#191D18",
+          "#646764",
+          "#B1B3B1",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface-dark": {
+        "role": "neutral",
+        "displayName": "Night On Surface",
+        "canonical": "#E1E6DD",
+        "tonalRamp": [
+          "#E1E6DD",
+          "#B4B8B1",
+          "#878A85",
+          "#5A5C59",
+          "#E1E6DD",
+          "#EBEEE8",
+          "#F5F7F3",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface-variant": {
+        "role": "neutral",
+        "displayName": "Day On Surface Variant",
+        "canonical": "#414941",
+        "tonalRamp": [
+          "#414941",
+          "#333A33",
+          "#262B26",
+          "#181C19",
+          "#414941",
+          "#8A918A",
+          "#C4C8C4",
+          "#FFFFFF"
+        ]
+      },
+      "on-surface-variant-dark": {
+        "role": "neutral",
+        "displayName": "Night On Surface Variant",
+        "canonical": "#BFC9BE",
+        "tonalRamp": [
+          "#BFC9BE",
+          "#98A198",
+          "#727972",
+          "#4B504B",
+          "#BFC9BE",
+          "#D3DAD2",
+          "#E9ECE8",
+          "#FFFFFF"
+        ]
+      },
+      "outline": {
+        "role": "neutral",
+        "displayName": "Day Outline",
+        "canonical": "#717970",
+        "tonalRamp": [
+          "#717970",
+          "#5A615A",
+          "#444944",
+          "#2D302D",
+          "#717970",
+          "#9EA49E",
+          "#CECFCE",
+          "#FFFFFF"
+        ]
+      },
+      "outline-dark": {
+        "role": "neutral",
+        "displayName": "Night Outline",
+        "canonical": "#8B938A",
+        "tonalRamp": [
+          "#8B938A",
+          "#6F766F",
+          "#535853",
+          "#373A37",
+          "#8B938A",
+          "#AFB5AF",
+          "#D7DAD7",
+          "#FFFFFF"
+        ]
+      },
+      "outline-variant": {
+        "role": "neutral",
+        "displayName": "Day Outline Variant",
+        "canonical": "#C1C9BF",
+        "tonalRamp": [
+          "#C1C9BF",
+          "#9AA199",
+          "#737873",
+          "#4C504C",
+          "#C1C9BF",
+          "#D5DBD3",
+          "#EAEDE9",
+          "#FFFFFF"
+        ]
+      },
+      "outline-variant-dark": {
+        "role": "neutral",
+        "displayName": "Night Outline Variant",
+        "canonical": "#414941",
+        "tonalRamp": [
+          "#414941",
+          "#333A33",
+          "#262B26",
+          "#181C19",
+          "#414941",
+          "#8A918A",
+          "#C4C8C4",
+          "#FFFFFF"
+        ]
+      },
+      "error": {
+        "role": "state",
+        "displayName": "Day Error",
+        "canonical": "#BA1A1A",
+        "tonalRamp": [
+          "#BA1A1A",
+          "#951515",
+          "#701010",
+          "#4A0B0B",
+          "#BA1A1A",
+          "#D16B6B",
+          "#E8B5B5",
+          "#FFFFFF"
+        ]
+      },
+      "error-dark": {
+        "role": "state",
+        "displayName": "Night Error",
+        "canonical": "#FFB4AB",
+        "tonalRamp": [
+          "#FFB4AB",
+          "#CD9089",
+          "#9B6D68",
+          "#694A46",
+          "#FFB4AB",
+          "#FFCDC7",
+          "#FFE6E3",
+          "#FFFFFF"
+        ]
+      },
+      "error-container": {
+        "role": "state",
+        "displayName": "Day Error Container",
+        "canonical": "#FFDAD6",
+        "tonalRamp": [
+          "#FFDAD6",
+          "#CDB0AD",
+          "#9B8584",
+          "#695A59",
+          "#FFDAD6",
+          "#FFE7E4",
+          "#FFF3F1",
+          "#FFFFFF"
+        ]
+      },
+      "error-container-dark": {
+        "role": "state",
+        "displayName": "Night Error Container",
+        "canonical": "#93000A",
+        "tonalRamp": [
+          "#93000A",
+          "#760008",
+          "#590006",
+          "#3B0004",
+          "#93000A",
+          "#B4555B",
+          "#DAAAAD",
+          "#FFFFFF"
+        ]
+      },
+      "on-error-container": {
+        "role": "state",
+        "displayName": "Day On Error Container",
+        "canonical": "#410002",
+        "tonalRamp": [
+          "#410002",
+          "#340002",
+          "#270002",
+          "#1A0001",
+          "#410002",
+          "#8A5557",
+          "#C4AAAB",
+          "#FFFFFF"
+        ]
+      },
+      "on-error-container-dark": {
+        "role": "state",
+        "displayName": "Night On Error Container",
+        "canonical": "#FFDAD6",
+        "tonalRamp": [
+          "#FFDAD6",
+          "#CDB0AD",
+          "#9B8584",
+          "#695A59",
+          "#FFDAD6",
+          "#FFE7E4",
+          "#FFF3F1",
+          "#FFFFFF"
+        ]
+      },
+      "warn": {
+        "role": "state",
+        "displayName": "Day Warning",
+        "canonical": "#6A4E00",
+        "tonalRamp": [
+          "#6A4E00",
+          "#553E00",
+          "#402F00",
+          "#2A1F00",
+          "#6A4E00",
+          "#9E8A55",
+          "#D2C7AA",
+          "#FFFFFF"
+        ]
+      },
+      "warn-dark": {
+        "role": "state",
+        "displayName": "Night Warning",
+        "canonical": "#F5C84C",
+        "tonalRamp": [
+          "#F5C84C",
+          "#C4A03D",
+          "#93782D",
+          "#62501E",
+          "#F5C84C",
+          "#F8D985",
+          "#FCECC2",
+          "#FFFFFF"
+        ]
+      },
+      "warn-container": {
+        "role": "state",
+        "displayName": "Day Warning Container",
+        "canonical": "#FFDF9A",
+        "tonalRamp": [
+          "#FFDF9A",
+          "#CDB37B",
+          "#9B885C",
+          "#695C3E",
+          "#FFDF9A",
+          "#FFE9BB",
+          "#FFF4DD",
+          "#FFFFFF"
+        ]
+      },
+      "warn-container-dark": {
+        "role": "state",
+        "displayName": "Night Warning Container",
+        "canonical": "#584200",
+        "tonalRamp": [
+          "#584200",
+          "#473500",
+          "#352800",
+          "#241B00",
+          "#584200",
+          "#928054",
+          "#C4B9A8",
+          "#FFFFFF"
+        ]
+      },
+      "on-warn-container": {
+        "role": "state",
+        "displayName": "Day On Warning Container",
+        "canonical": "#2A1C00",
+        "tonalRamp": [
+          "#2A1C00",
+          "#221700",
+          "#1A1100",
+          "#110B00",
+          "#2A1C00",
+          "#817259",
+          "#C0BAAE",
+          "#FFFFFF"
+        ]
+      },
+      "on-warn-container-dark": {
+        "role": "state",
+        "displayName": "Night On Warning Container",
+        "canonical": "#FFDF9A",
+        "tonalRamp": [
+          "#FFDF9A",
+          "#CDB37B",
+          "#9B885C",
+          "#695C3E",
+          "#FFDF9A",
+          "#FFE9BB",
+          "#FFF4DD",
+          "#FFFFFF"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "app-title": {
+        "fontFamily": "system CJK / DroidSans-Bold",
+        "fontSize": "22px",
+        "fontWeight": 500,
+        "lineHeight": 1.2
+      },
+      "headline": {
+        "fontFamily": "DroidSans-Bold / system CJK",
+        "fontSize": "28px",
+        "fontWeight": 700,
+        "lineHeight": 1.15
+      },
+      "figure": {
+        "fontFamily": "DroidSans-Bold",
+        "fontSize": "24px",
+        "fontWeight": 700,
+        "lineHeight": 1.15
+      },
+      "section": {
+        "fontFamily": "system CJK",
+        "fontSize": "14px",
+        "fontWeight": 500,
+        "lineHeight": 1.2
+      },
+      "row-title": {
+        "fontFamily": "system CJK / DroidSans-Bold",
+        "fontSize": "15px",
+        "fontWeight": 500,
+        "lineHeight": 1.25
+      },
+      "body": {
+        "fontFamily": "system CJK",
+        "fontSize": "13px",
+        "fontWeight": 400,
+        "lineHeight": 1.45
+      },
+      "supporting": {
+        "fontFamily": "system CJK",
+        "fontSize": "12px",
+        "fontWeight": 400,
+        "lineHeight": 1.35
+      },
+      "label": {
+        "fontFamily": "system CJK",
+        "fontSize": "11px",
+        "fontWeight": 400,
+        "lineHeight": 1.2
+      },
+      "mono": {
+        "fontFamily": "Hack (egui bundled), Noto Sans CJK fallback",
+        "fontSize": "11px",
+        "fontWeight": 400,
+        "lineHeight": 1.45
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "toggle-morph",
+        "value": "220ms ease-out",
+        "purpose": "Play and pause crossfade inside the 80 dp status control."
+      },
+      {
+        "name": "press-scale",
+        "value": "80ms down, 160ms back",
+        "purpose": "The 80 dp status circle scales to 0.97 while held."
+      },
+      {
+        "name": "state-layer",
+        "value": "90ms in, 200ms out",
+        "purpose": "About 10% of on-surface under rows, buttons, app-bar actions, navigation cells and segments while pressed; no circular ripple, because egui clips rectangles and a ripple would spill at rounded corners."
+      },
+      {
+        "name": "haptics",
+        "value": "context click / confirm / reject",
+        "purpose": "CONTEXT_CLICK on navigation and reads, CONFIRM on start / stop / restart, config switch, node select, subscription writes, share changes and Tailscale exit-node / logout, REJECT when a mutating command fails; API 29 falls back to a context click or long press."
+      },
+      {
+        "name": "navigation-indicator",
+        "value": "250ms linear",
+        "purpose": "The 64x32 primary-container pill slides between 概览 / 配置 / 设置; icon and label colours switch at the tap."
+      },
+      {
+        "name": "segment-indicator",
+        "value": "220ms linear",
+        "purpose": "The primary-container fill slides between 配置 / 订阅 / 节点."
+      },
+      {
+        "name": "page-enter",
+        "value": "180ms ease-out, 8dp rise",
+        "purpose": "A page change fades in the new body; the app bar, progress line and navigation bar stay fixed and the old page is not retained."
+      },
+      {
+        "name": "switch-thumb",
+        "value": "150ms cubic-bezier(0.2,0,0,1)",
+        "purpose": "The 52x32 switch thumb travels between states."
+      },
+      {
+        "name": "busy-bar",
+        "value": "indeterminate 2.2s linear",
+        "purpose": "A 3 px primary segment under the app bar while a mutating command runs; reads and taps stay live."
+      },
+      {
+        "name": "toast",
+        "value": "2200ms; 150ms fade in with 8dp rise, 180ms fade out",
+        "purpose": "Inverse-surface pill above the navigation bar confirming that a state-changing tap was queued during a latency batch."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Status Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "184dp surface-container card with a 28dp running chip, 28px profile + chevron to 配置, sub line, 进程内存 / 数据内存 figures, and an 80dp primary start/stop circle."
+    },
+    {
+      "name": "Traffic Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "164dp surface-container card; two columns divided by a 1dp outline-variant rule with 24px speeds, totals and 32dp charts."
+    },
+    {
+      "name": "Dashboard List",
+      "kind": "list",
+      "refersTo": "card",
+      "description": "Grouped two-row surface: 64dp 出口 IP with a globe disc and right-aligned IP; 64dp 重启服务 with a refresh disc and chevron."
+    },
+    {
+      "name": "Navigation Bar",
+      "kind": "navigation",
+      "refersTo": "card",
+      "description": "80dp full-width surface-container with three destinations; selected 64x32 primary-container indicator slides between destinations over 250ms with an on-primary-container icon."
+    },
+    {
+      "name": "Manage Segments",
+      "kind": "segmented-control",
+      "refersTo": "tone2",
+      "description": "48dp segmented control under the 配置 app bar; 配置 / 订阅 / 节点; selected primary-container fill slides between segments over 220ms."
+    },
+    {
+      "name": "Profile List",
+      "kind": "list",
+      "refersTo": "card",
+      "description": "The 配置 segment: visible 导入配置 / 导出配置 pair, export-password note, 本机配置 · N header, grouped 72dp profile rows with 当前 pill or 切换 label."
+    },
+    {
+      "name": "Subscription List and Detail",
+      "kind": "list",
+      "refersTo": "card",
+      "description": "订阅源 · N header and 72dp source rows; detail has a 104dp header, four 52dp info rows, and update/switch/delete buttons; delete is a filled error-container action that turns solid error on confirmation."
+    },
+    {
+      "name": "Node Latency and Groups",
+      "kind": "list",
+      "refersTo": "card",
+      "description": "节点 segment: 开始测速 when no delays are loaded, a 48dp expandable 代理组 · N header with 显示全部 / 收起, three 72dp group rows by default, 64dp concrete node rows with delay states and a 12px 切换节点请点按代理组 hint. Expansion happens in place under the same header; the control never moves. Entry does not test; the button or the app bar refresh runs the batch. Group page: a fixed 84dp header, 48dp search (over eight members), a 48dp control row with 已测/超时/freshness and a 测速全部/重测 chip (plus a 按延迟 chip over eight members, disabled until measured), a 筛选内/选择最快 button, then an internally scrolling 64dp member list. Filtering, sorting and testing stay on the page; the current member is pinned when sorted and shows its delay plus 当前. Group members do not show fake latency."
+    },
+    {
+      "name": "Settings",
+      "kind": "list",
+      "refersTo": "card",
+      "description": "Four grouped sections: 连接 (autostart, hotspot sharing, reapply row), Tailscale (状态与登录 row with live state summary, opens the Tailscale page), 维护 (rulesets, logs), 关于 (sb4a version)."
+    },
+    {
+      "name": "Tailscale",
+      "kind": "list",
+      "refersTo": "card",
+      "description": "128dp endpoint card (104dp before a tailnet address exists) with state pill, tag, tailnet/MagicDNS and tailnet addresses; 56dp info group with the 设备名称 and 出口节点 links; a 打开登录链接 primary button when the endpoint needs authentication; an exit-node picker with 不使用出口节点 and every exit-capable peer; a 设备名称 page with a prefilled 52dp field, the DNS-label rule and a 保存并重启核心 button; a two-tap 退出 Tailscale 登录 action. State rides the 1s pushed status, actions run sb4a tailscale hostname / exit-node / logout."
+    },
+    {
+      "name": "Import",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "340dp clipboard card (392dp with error) with size only and 重新读取 / 导入配置; 从文件导入 section lists Download/sb4a .json files."
+    },
+    {
+      "name": "Banners",
+      "kind": "banner",
+      "refersTo": "card",
+      "description": "Error-container and primary-container banners at 16dp radius, 14dp padding, 13px text; in place above affected content."
+    },
+    {
+      "name": "Toast",
+      "kind": "snackbar",
+      "refersTo": "card",
+      "description": "Inverse-surface pill above the navigation bar: on-surface fill, page-colour 13px text, 12dp radius, 14x10dp padding, 2.2s; fades in over 150ms with an 8dp rise and out over 180ms. Says 测速进行中，操作已排队 when a state-changing tap is queued during a latency batch; never blocks input."
+    }
+  ],
+  "narrative": {
+    "northStar": "The Canon Console",
+    "overview": "sb4a is the category-standard VPN console in the Material 3 Android idiom. The first screen answers whether sing-box is running and offers an 80dp start/stop control; 配置 is a first-class segmented manager (配置 / 订阅 / 节点) with import and export visible; 设置 groups connection, maintenance and about. The visual system is tonal Material 3, not FlClash cards: surface hierarchy, grouped lists, a full-width navigation bar, 48dp controls and no shadows. The chosen canon sketch supplies the information structure; Android Settings / Material 3 supplies the craft bar.",
+    "keyCharacteristics": [
+      "Full-width 80dp navigation bar: 概览 / 配置 / 设置; no floating dock.",
+      "配置 has three direct segments; no hidden overflow menu; import and export are visible buttons.",
+      "Grouped 64–72dp list rows replace stacks of same-size cards.",
+      "Green seed palette expressed as Material 3 primary / primary-container roles.",
+      "No card shadows, halos, glass or second accent; 1dp outline-variant dividers.",
+      "Live system light/dark; designed type scale; drawn vector glyphs only."
+    ],
+    "rules": [
+      {
+        "name": "The One Green Rule",
+        "body": "Green is state and action: the running chip, the start/stop control, the selected navigation/segment state, the switch and the active 当前 pill. It is never a heading colour or a page wash.",
+        "section": "colors"
+      },
+      {
+        "name": "The No Shadow Rule",
+        "body": "Cards and groups are flat tonal surfaces. Depth comes from surface-container hierarchy and spacing, with at most a 1dp outline-variant divider. No soft card shadows, halos or glass.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Honest Chart Rule",
+        "body": "Speeds and totals come only from CLI counters. The chart draws a baseline when there is no traffic; it never invents a line or a peak. A missing sample reads —.",
+        "section": "components"
+      },
+      {
+        "name": "The Live Configuration Rule",
+        "body": "uiMode and fontScale are declared in the activity's configChanges; the app reads the night mode from the status command and repaints. The type scale is designed, not a global zoom.",
+        "section": "layout"
+      }
+    ],
+    "dos": [
+      "Do answer is it running? with the chip, profile and 80dp control on the first screen.",
+      "Do keep 配置 a first-class segmented root: 配置 / 订阅 / 节点, with import and export visible.",
+      "Do use grouped list surfaces and 64–72dp rows; keep 48dp touch targets.",
+      "Do use the Material 3 navigation bar and respect system insets.",
+      "Do derive every number from the CLI; keep the baseline honest.",
+      "Do keep the back gesture and the bottom destination consistent on every sub-page."
+    ],
+    "donts": [
+      "Don't hide import, export, subscriptions or nodes behind a ⋯ menu.",
+      "Don't add Proxies / Requests / Tools tabs, config editing, subscription filters or templates.",
+      "Don't use red for stop; stop is the primary toggle. Red is errors and destructive actions only.",
+      "Don't show PIDs, process IDs or the config revision.",
+      "Don't use emoji, icon fonts or unicode symbols as icons; every mark is drawn.",
+      "Don't add shadows, glass, gradients, decorative halos or a second accent."
+    ]
+  }
+}
