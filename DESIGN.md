@@ -174,10 +174,10 @@ The previous FlClash-derived card dashboard and the earlier flat Material 3 stac
 **Character:** native and quiet. The Latin figures carry the dashboard; Chinese titles are slightly thickened rather than smeared. No display face, no all-caps kicker, no letter-spaced eyebrow.
 
 ### Hierarchy
-- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志.
+- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志 / Tailscale / 出口节点 / 设备名称.
 - **Headline** (28 px, bold): the current profile name in the status card.
 - **Figure** (24 px, bold): upload/download rates in the traffic card.
-- **Section** (14 px, semibold): 连接 / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员.
+- **Section** (14 px, semibold): 连接 / Tailscale / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员 / 登录.
 - **Row title** (15 px, semibold): the first line of every list row.
 - **Body** (13 px): explanations, form notes, log empty states.
 - **Supporting** (12 px): row subtitles, units, totals, segment labels, status bar labels.
@@ -208,8 +208,9 @@ The 配置 destination is a segmented root. A 48 dp segmented control sits under
 - 订阅: an optional 48 dp 更新全部订阅 button, a section header, then one grouped list of 72 dp subscription rows. The app bar plus opens 添加订阅.
 - 节点: a 48 dp 开始测速 button when no delays are loaded, a 48 dp expandable 代理组 · N header carrying 显示全部 / 收起, three 72 dp group rows by default, then the concrete node list at 64 dp per row. Expansion happens in place and the header control never moves. The app bar refresh re-tests latency; entry does not.
 
-Settings is three grouped sections:
+Settings is four grouped sections:
 - 连接: a 72 dp 开机自启 switch row, a 72 dp 热点共享 switch row, and, when sharing is on and the core is connected, a 72 dp 重新应用共享规则 action row.
+- Tailscale: a 64 dp Tailscale row with a live state summary and a chevron; opens the Tailscale page.
 - 维护: 64 dp 规则集 and 日志 rows.
 - 关于: a 72 dp sb4a version row.
 
@@ -217,9 +218,12 @@ Sub-pages:
 - 导入配置: a 340 dp (392 dp with error) clipboard card, then a 从文件导入 section with a 116 dp empty state or 64 dp file rows.
 - 订阅详情: a 104 dp header, a four-row 52 dp info group, then 更新订阅 / 切换到此配置 / 删除订阅 buttons.
 - 添加订阅: a 316 dp form card with two 52 dp fields and a 粘贴链接 / 保存并更新 pair.
-- 代理组: an 84 dp header, a 成员 section, and one grouped list of 64 dp member rows.
+- 代理组: an 84 dp header, a fixed search/controls block, a 成员 section, then an internally scrolling grouped list of 64 dp member rows.
 - 规则集: a 48 dp 更新全部规则集 button, a section header, and one grouped list of 64 dp ruleset rows.
 - 日志: a full-height surface with a 最近 300 行 header and an internally scrolling mono list.
+- Tailscale: a 128 dp endpoint card, login note and primary button when authentication is needed, a grouped 56 dp info list with the 设备名称 and 出口节点 links, and a 退出 Tailscale 登录 danger action.
+- 出口节点: a 端点 · tag note and one grouped list of 64 dp rows: 不使用出口节点 plus every exit-node-capable peer, with a 当前 pill or radio outline.
+- 设备名称: a 端点 · tag note and a form card with a 52 dp name field, the 1–63 character rule, a restart note and a 48 dp 保存并重启核心 button.
 
 ## Elevation & Depth
 
@@ -239,15 +243,15 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 - 24 dp radius for buttons (48 dp tall).
 - Full pills for chips, the segmented control, the current pill, and the switch.
 - 18 dp leading-icon discs inside rows; 80 dp primary start/stop circle.
-- Drawn vector glyphs only: dashboard squares, profile list, gear, globe, refresh, power, share, ruleset tray, log terminal, link, group triangle, play/pause, chevron, plus, back arrow.
+- Drawn vector glyphs only: dashboard squares, profile list, gear, globe, refresh, power, share, ruleset tray, log terminal, link, group triangle, mesh nodes, play/pause, chevron, plus, back arrow.
 
 ## Components
 
 ### App Bar
 - 64 dp row inside the page margin. Title at 22 px semibold.
 - A 48 dp back target on sub-pages; no filled disc at rest. A 48 dp action target (refresh or plus) on the right; no filled disc at rest, 20 dp state-layer circle on press/hover.
-- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志.
-- Actions: 概览 refresh; 配置/订阅 add; 配置/节点 refresh; 设置 refresh; 日志 refresh; 规则集 refresh. Import, group, subscription detail and add have no right action.
+- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志 / Tailscale / 出口节点 / 设备名称.
+- Actions: 配置/订阅 add; 配置/节点 refresh; 日志 refresh; 规则集 refresh. 概览 and 设置 have no action (status is pushed every second), and neither do import, group, subscription detail and add, Tailscale, 出口节点 and 设备名称.
 - Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too).
 
 ### Status Card
@@ -255,7 +259,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 - A 28 dp status chip at the top left. The profile name at 28 px bold (fitted then ellipsized), with a small chevron; tapping the name opens 配置/配置.
 - The sub-line reads 已连接 · 自动刷新 / 正在启动核心… / 正在停止核心… / 未运行 · 点按右侧启动 / 请查看日志，或点按重启. A running start / stop / restart command overrides the chip and sub-line immediately (启动中 / 停止中), and the next pushed status settles the real phase.
 - 进程内存 and 数据内存 at the bottom left: 12 px labels and 16 px bold figures (`—` when unavailable).
-- An 80 dp primary circle at the right center: pause when running, play when stopped. Disabled during a command or a start/stop transition. 220 ms play/pause crossfade; 0.97 press scale.
+- An 80 dp primary circle at the right center: pause when running, play when stopped. Disabled during a command or a start/stop transition. 220 ms play/pause crossfade; animated 0.97 press scale (80 ms down, 160 ms back).
 
 ### Traffic Card
 - 164 dp, 18 dp padding. Header 网络流量 at 16 px with a speed glyph.
@@ -279,11 +283,19 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 
 ### Command Model
 - Transport: one long-lived `sb4a bridge` process started by the app through `su` at launch. NDJSON over stdin/stdout; the bridge pushes the full status once per second and runs each command as an argv vector against the same binary (no shell). The bridge exits when the app closes stdin; the app restarts it if it dies.
-- Reads (status, profiles, subscriptions, nodes, exports, rulesets, share status, logs) are silent: no progress bar, no dimming, app-bar actions stay enabled.
-- A tap during a read runs immediately: the read is abandoned and its late result is dropped by the command generation. UI-only actions (back, group expand, opening a detail page, clipboard read) run alongside the read.
-- Only mutating commands (start / stop / restart, config switch, import / export, subscription writes, share writes, node select, ruleset update, latency test) dim the page and show the 2 px progress line.
-- During a latency batch the visible controls stay enabled; a state-changing tap is queued and a snackbar-style toast says 测速进行中，操作已排队. The toast is inverse-surface (on-surface fill, page-colour text), 12 dp radius, 13 px, 2.2 s.
+- Reads (status, profiles, subscriptions, nodes, exports, rulesets, share status, logs) are silent: no progress bar, no dimming, app-bar actions stay enabled. Tailscale state is part of the pushed status, so its page has no read command at all.
+- A tap during a read runs immediately: the read is abandoned and its late result is dropped by the command generation. UI-only actions (back, group expand, opening a detail page, clipboard read, opening the login link) run alongside the read.
+- Only mutating commands (start / stop / restart, config switch, import / export, subscription writes, share writes, node select, ruleset update, latency test, Tailscale exit-node / logout) dim the page and show the 2 px progress line.
+- During a latency batch the visible controls stay enabled; a state-changing tap is queued and a snackbar-style toast says 测速进行中，操作已排队 (已排队：<tag> when the tap picks a node). The toast is inverse-surface (on-surface fill, page-colour text), 12 dp radius, 13 px, 2.2 s; it fades in over 150 ms with an 8 dp rise and fades out over 180 ms.
 - Selecting a node moves the 当前 pill immediately and rolls the pill back if the CLI rejects the switch.
+
+### Motion & Feedback
+- Every interactive surface confirms the press: a state layer fades in over 90 ms and out over 200 ms (about 10% of on-surface), painted under the row content. No circular ripple: egui clips rectangles, so a ripple on a rounded row would spill at the corners; the state layer is the honest substitute.
+- Haptics ride the action dispatch: CONTEXT_CLICK for navigation and reads, CONFIRM for start / stop / restart, config switch, node select, subscription writes, share changes and Tailscale exit-node / logout, REJECT when a mutating command fails. API 29 falls back to CONTEXT_CLICK / LONG_PRESS.
+- The navigation indicator slides between destinations over 250 ms; the segmented indicator slides over 220 ms. Labels and icon colours switch at the tap, like Material 3.
+- Page changes are a fade-through: the new body fades in over 180 ms and rises 8 dp; the app bar, progress line and navigation bar stay fixed. The old page is not retained.
+- The toast fades in over 150 ms with an 8 dp rise, holds, and fades out over 180 ms. Banners are not animated.
+- Data figures and charts are never interpolated; they step with the 1 s pushed sample.
 
 ### Profile List
 - 配置 root: a 48 dp button pair. 导入配置 is primary and opens 导入配置; 导出配置 is tonal, disabled without a profile, and writes the active snapshot. The 11 px note 导出文件含节点密码 sits under the pair when a profile exists.
@@ -298,7 +310,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### Subscription Detail
 - 104 dp header: name at 24 px, `template 模板 · scheme://host` at 13 px (path and token hidden), a 当前 pill when active.
 - Four-row info group, 52 dp each: 节点 / 更新 / 流量 / 到期; labels left, values right.
-- Buttons: 更新订阅 primary; 切换到此配置 tonal when inactive and a revision exists; 删除订阅 is an error-colour text action that becomes a filled error-container confirmation on the first tap.
+- Buttons: 更新订阅 primary; 切换到此配置 tonal when inactive and a revision exists; 删除订阅 is a filled error-container action that turns solid error for the confirmation tap.
 
 ### Add Subscription
 - 316 dp form card, 20 dp padding. 订阅名称 and 订阅链接 labels at 13 px; two 52 dp surface-container-highest fields at 12 dp radius.
@@ -308,13 +320,23 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### Proxy Groups and Node Latency
 - 节点 root: 代理组 · N is a 48 dp expandable header. The first three groups are shown by default; the trailing 显示全部 / 收起 control expands the full list in place under the same header. The control and the header never move, so the row the operator tapped cannot teleport; only the trailing label and its vertical chevron (down collapsed, up expanded) change. Group rows keep the right chevron because they open a page. Each group row is 72 dp: triangle disc, tag, 当前：<selection> or 自动选择：<selection>, chevron.
 - The concrete node list follows at 64 dp per row: tag, `type · server:port`, delay at the right (green <300 ms, amber <1000 ms, red ≥1000 ms or 超时; 测速中… while the batch runs). The header carries a 12 px right-aligned hint: 切换节点请点按代理组. Entry does not test; 开始测速 (48 dp tonal, above the groups, shown while no delays are loaded) or the app bar refresh runs the batch through the core's loopback Clash API.
-- Group page: 84 dp header with the cleaned group tag at 22 px and 手动选择 / 自动选择，只读; 成员 · N section; one grouped list of 64 dp member rows. A concrete member shows its delay; a group member shows 代理组 and no fake latency. A selector member has 选择 under its delay; tapping a non-current selector member moves the 当前 pill immediately and runs `sb4a node select`, rolling back if the CLI rejects it.
+- Group page: a fixed top block that never scrolls away — an 84 dp header with the cleaned group tag at 22 px and 手动选择 · 当前：<member> · <delay> (自动选择，只读 for urltest groups), a 48 dp search field for groups over eight members (node name, server or type, with a 48 dp clear target), a 48 dp control row (已测 M/N · 超时 T · freshness; a 测速全部 / 重测 chip, 测速中… while the batch runs; groups over eight members also get a 按延迟 chip with a drawn down arrow, disabled until a result exists), and a tonal 筛选内/选择最快 button over the filtered set — then 成员 · X/N and an internally scrolling grouped list of 64 dp member rows. Filtering, sorting, testing and the fastest pick never leave the group page. Typing, clearing, sorting or entering a group resets the list to the top; every committed action dismisses the keyboard. 按延迟 sorts measured fastest-first (timeouts, then unmeasured) and pins the current member at the top. Only rows intersecting the viewport are painted. A concrete member shows its delay; a group member shows 代理组 and no fake latency. The current row shows its delay above the 当前 pill. A selector member has 选择 under its delay; tapping a non-current selector member moves the 当前 pill immediately and runs `sb4a node select`, rolling back and toasting if the CLI rejects it; a select tapped during a latency batch moves the pill, toasts 已排队：<tag>, and runs when the batch ends.
 
 ### Settings
 - 连接: 开机自启 switch row and 热点共享 switch row, both 72 dp whole-row targets with a 52 × 32 switch. Share subtitle: 已开启，热点设备自动分流 / 已开启，核心未运行 / 热点设备连接后自动分流 / 正在读取… / 状态读取失败.
 - When sharing is on with the core connected, a 重新应用共享规则 row runs `sb4a share refresh` after an uplink change.
+- Tailscale: a separate 64 dp link row. Its subtitle is 核心未运行, 正在读取状态, 当前配置没有 Tailscale 端点, 需要登录, or 已连接 · <tailnet>; it opens the Tailscale page.
 - 维护: 规则集 (查看并更新配置引用的规则集) and 日志 (最近 300 行核心输出), 64 dp rows with chevrons.
 - 关于: sb4a, Android 管理端 v… · GPL-3.0, trailing sing-box.
+
+### Tailscale
+- State rides the existing 1 s pushed status: rootbox writes `runtime/tailscale.json` (0600) on endpoint changes and the bridge appends it to the status stream. The page never polls; opening it costs no command.
+- One 128 dp card per endpoint (104 dp before a tailnet address exists): state pill (已连接 / 需要登录 / 等待设备批准 / 正在启动 / 已停止 / 状态不可用), tag at 20 px, `tailnet · MagicDNS` at 12 px, and this device's tailnet addresses. Multiple endpoints stack with 20 dp between cards.
+- NeedsLogin: a 12 px note plus a 48 dp primary 打开登录链接 button. The URL is a credential; it goes straight to the browser and is never shown or logged. NeedsMachineAuth shows a note instead.
+- Info list at 56 dp per row: 网络 / 本机地址 / MagicDNS / 设备名称 / 出口节点 / 子网路由 / 可见设备 / 登录方式. Values right-align and fit with ellipsis; 设备名称 and 出口节点 are interactive and carry a chevron. 设备名称 shows the config's `hostname`, falling back to the name the control plane reports, then 未设置.
+- 设备名称 page: a 端点 · tag note, a 252 dp form card with the prefilled name, the 1–63 character rule (ASCII letters, digits, hyphens), a note that saving restarts the core, and a 48 dp 保存并重启核心 button that stays disabled until the name is valid. Saving runs `sb4a tailscale hostname <endpoint> <name>`; while the command restarts the core the page shows 正在重启核心…, then returns to the Tailscale page with 设备名称已保存. The login is kept.
+- 出口节点 page: a 端点 · tag note, then 不使用出口节点 and every peer with exit-node service at 64 dp. Online peers show a radio outline and switch on tap; the current one shows a 当前 pill. Offline peers are listed but not tappable. The bottom note says the choice lasts for this run only.
+- 登录 section at the bottom: a 48 dp filled error-container 退出 Tailscale 登录 action that turns solid error (再次点按确认退出) on the first tap, plus a note that re-authorisation happens in the browser.
 
 ### Rulesets
 - A 48 dp 更新全部规则集 primary button, then 规则集 · N section and one grouped list of 64 dp rows.

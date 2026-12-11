@@ -29,6 +29,9 @@ const SHARE_REFRESH_EVERY: Duration = Duration::from_secs(10);
 const IP_REFRESH_EVERY: Duration = Duration::from_secs(60);
 /// Bridge request ids at or above this range belong to the exit-IP lane.
 const IP_ID_BASE: u64 = 1_000_000;
+/// Prefilled when the config has no explicit `hostname`; the CLI uses the same
+/// value when it appends an endpoint.
+const TAILSCALE_DEFAULT_HOSTNAME: &str = "sb4a";
 
 fn bridge_args(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -266,6 +269,7 @@ struct Palette {
     error: egui::Color32,
     error_container: egui::Color32,
     on_error_container: egui::Color32,
+    on_error: egui::Color32,
     outline: egui::Color32,
     outline_variant: egui::Color32,
 }
@@ -291,6 +295,7 @@ impl Palette {
             error: egui::Color32::from_rgb(186, 26, 26),
             error_container: egui::Color32::from_rgb(255, 218, 214),
             on_error_container: egui::Color32::from_rgb(65, 0, 2),
+            on_error: egui::Color32::WHITE,
             outline: egui::Color32::from_rgb(113, 121, 112),
             outline_variant: egui::Color32::from_rgb(193, 201, 191),
         }
@@ -316,6 +321,7 @@ impl Palette {
             error: egui::Color32::from_rgb(255, 180, 171),
             error_container: egui::Color32::from_rgb(147, 0, 10),
             on_error_container: egui::Color32::from_rgb(255, 218, 214),
+            on_error: egui::Color32::from_rgb(105, 0, 5),
             outline: egui::Color32::from_rgb(139, 147, 138),
             outline_variant: egui::Color32::from_rgb(65, 73, 65),
         }
@@ -549,6 +555,7 @@ fn apply_visuals(ctx: &egui::Context, p: &Palette) {
     visuals.faint_bg_color = p.tone;
     visuals.extreme_bg_color = p.tone;
     visuals.override_text_color = Some(p.on_page);
+    visuals.weak_text_color = Some(p.on_page_variant);
     visuals.selection.bg_fill = p.primary;
     visuals.selection.stroke = egui::Stroke::new(1.0, p.on_primary);
     visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.on_page_variant);
@@ -664,6 +671,13 @@ enum BridgeEvent {
     Closed(u64),
 }
 
+#[derive(Clone, Copy)]
+enum Haptic {
+    Click,
+    Confirm,
+    Reject,
+}
+
 struct Sb4aApp {
     events_tx: Sender<BridgeEvent>,
     events_rx: Receiver<BridgeEvent>,
@@ -706,9 +720,13 @@ struct Sb4aApp {
     chrome_ready: bool,
     tab: Tab,
     manage_section: ManageSection,
+    page_sig: (u8, u8, u8),
+    page_at: Instant,
     show_logs: bool,
     show_import: bool,
     show_group: Option<String>,
+    group_query: String,
+    group_sort_delay: bool,
     profiles: Vec<Profile>,
     profiles_error: Option<String>,
     subscriptions: Vec<Subscription>,
@@ -725,6 +743,14 @@ struct Sb4aApp {
     rulesets_error: Option<String>,
     rulesets_notice: Option<String>,
     show_rulesets: bool,
+    tailscale: Option<TailscaleStatus>,
+    tailscale_error: Option<String>,
+    tailscale_notice: Option<String>,
+    show_tailscale: bool,
+    show_tailscale_exit: Option<String>,
+    show_tailscale_name: Option<String>,
+    tailscale_name: String,
+    tailscale_logout_confirm: Option<TailscaleConfirm>,
     export_files: Vec<ExportFile>,
     exports_error: Option<String>,
     refresh_exports_next: bool,
@@ -737,12 +763,15 @@ struct Sb4aApp {
     last_share_refresh: Instant,
     nodes: Vec<Node>,
     groups: Vec<Group>,
+    search_index: HashMap<String, String>,
     delays: HashMap<String, Option<u64>>,
+    delay_at: Option<Instant>,
     nodes_error: Option<String>,
     groups_expanded: bool,
     test_after_nodes: bool,
     refresh_manage_next: bool,
     select_prev: Option<(String, String)>,
+    group_reset_scroll: bool,
     import_text: String,
     import_error: Option<String>,
     notice: Option<String>,
@@ -797,9 +826,13 @@ impl Sb4aApp {
             chrome_ready: false,
             tab: Tab::Dashboard,
             manage_section: ManageSection::Profiles,
+            page_sig: (0, 0, 0),
+            page_at: Instant::now(),
             show_logs: false,
             show_import: false,
             show_group: None,
+            group_query: String::new(),
+            group_sort_delay: false,
             profiles: Vec::new(),
             profiles_error: None,
             subscriptions: Vec::new(),
@@ -816,6 +849,14 @@ impl Sb4aApp {
             rulesets_error: None,
             rulesets_notice: None,
             show_rulesets: false,
+            tailscale: None,
+            tailscale_error: None,
+            tailscale_notice: None,
+            show_tailscale: false,
+            show_tailscale_exit: None,
+            show_tailscale_name: None,
+            tailscale_name: String::new(),
+            tailscale_logout_confirm: None,
             export_files: Vec::new(),
             exports_error: None,
             refresh_exports_next: false,
@@ -828,12 +869,15 @@ impl Sb4aApp {
             last_share_refresh: Instant::now(),
             nodes: Vec::new(),
             groups: Vec::new(),
+            search_index: HashMap::new(),
             delays: HashMap::new(),
+            delay_at: None,
             nodes_error: None,
             groups_expanded: false,
             test_after_nodes: false,
             refresh_manage_next: false,
             select_prev: None,
+            group_reset_scroll: false,
             import_text: String::new(),
             import_error: None,
             notice: None,
@@ -955,6 +999,9 @@ impl Sb4aApp {
                     self.bridge_ready = false;
                     self.bridge_tx = None;
                     self.pending = None;
+                    self.queued_action = None;
+                    self.tailscale = None;
+                    self.tailscale_logout_confirm = None;
                     self.quiet = false;
                     self.last_error = Some("模块连接已断开，正在重连…".to_owned());
                 }
@@ -963,7 +1010,7 @@ impl Sb4aApp {
         }
         if handled {
             if let Some(action) = self.queued_action.take() {
-                self.do_action(ctx, action);
+                self.do_action(ctx, action, false);
             }
             if self.refresh_manage_next
                 && self.pending.is_none()
@@ -993,8 +1040,8 @@ impl Sb4aApp {
 
     fn apply_status(&mut self, ctx: &egui::Context, stdout: &str) {
         match parse_status(stdout) {
-            Ok((envelope, autostart, night, core_mem)) => {
-                if let Some(night) = night {
+            Ok((envelope, extras)) => {
+                if let Some(night) = extras.night {
                     let theme = if night {
                         egui::Theme::Dark
                     } else {
@@ -1010,8 +1057,82 @@ impl Sb4aApp {
                 }
                 self.chrome_ready = self.apply_chrome(ctx);
                 let Envelope { ok, error, state } = envelope;
-                self.autostart = autostart;
-                self.core_mem = core_mem;
+                let old_revision = self
+                    .status
+                    .as_ref()
+                    .map(|status| status.revision.clone())
+                    .unwrap_or_default();
+                let old_tags: Vec<String> = self
+                    .tailscale
+                    .as_ref()
+                    .map(|tailscale| {
+                        tailscale
+                            .endpoints
+                            .iter()
+                            .map(|endpoint| endpoint.tag.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.autostart = extras.autostart;
+                self.core_mem = extras.core_mem;
+                // The section is only pushed while the core is connected.
+                // Keep the last snapshot through a restart so an open exit
+                // picker or logout confirmation is not treated as removed.
+                if extras.tailscale.is_some() {
+                    self.tailscale = extras.tailscale;
+                }
+                let new_revision = state
+                    .as_ref()
+                    .map(|status| status.revision.clone())
+                    .unwrap_or_default();
+                let new_tags: Vec<String> = self
+                    .tailscale
+                    .as_ref()
+                    .map(|tailscale| {
+                        tailscale
+                            .endpoints
+                            .iter()
+                            .map(|endpoint| endpoint.tag.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if old_revision != new_revision || old_tags != new_tags {
+                    // The success notice belonged to the previous config set.
+                    // Keep an action error: an enable failure can arrive just
+                    // before the status push carrying the revision it applied.
+                    self.tailscale_notice = None;
+                }
+                // A confirmation belongs to one exact card state: re-arm when
+                // the endpoint switches state or gets a new login URL.
+                let confirm_stale = self
+                    .tailscale_logout_confirm
+                    .as_ref()
+                    .is_some_and(|confirm| {
+                        !self.tailscale.as_ref().is_some_and(|tailscale| {
+                            tailscale.endpoints.iter().any(|endpoint| {
+                                endpoint.tag == confirm.tag
+                                    && endpoint.state == confirm.state
+                                    && endpoint.auth_url == confirm.auth_url
+                            })
+                        })
+                    });
+                if confirm_stale {
+                    self.tailscale_logout_confirm = None;
+                }
+                let exit_missing = self
+                    .show_tailscale_exit
+                    .as_ref()
+                    .is_some_and(|tag| !new_tags.contains(tag));
+                if exit_missing {
+                    self.show_tailscale_exit = None;
+                }
+                if self
+                    .show_tailscale_name
+                    .as_ref()
+                    .is_some_and(|tag| !new_tags.contains(tag))
+                {
+                    self.show_tailscale_name = None;
+                }
                 self.speeds
                     .update(state.as_ref().and_then(|state| state.stats.as_ref()));
                 if ok {
@@ -1028,11 +1149,19 @@ impl Sb4aApp {
                     );
                 }
             }
-            Err(err) => self.last_error = Some(err),
+            Err(err) => {
+                // The previous tailnet snapshot no longer matches this feed.
+                self.tailscale = None;
+                self.tailscale_logout_confirm = None;
+                self.last_error = Some(err);
+            }
         }
     }
 
     fn handle_result(&mut self, ctx: &egui::Context, pending: Pending, result: CmdResult) {
+        if !result.success && !pending.is_read() {
+            self.haptic(Haptic::Reject);
+        }
         match pending {
             Pending::Logs => {
                 if result.success {
@@ -1060,8 +1189,10 @@ impl Sb4aApp {
                         Ok((nodes, groups)) => {
                             self.nodes = nodes;
                             self.groups = groups;
+                            self.search_index = node_search_index(&self.nodes, &self.groups);
                             self.nodes_error = None;
                             self.delays.clear();
+                            self.delay_at = None;
                             if let Some(tag) = &self.show_group {
                                 if !self.groups.iter().any(|group| &group.tag == tag) {
                                     self.show_group = None;
@@ -1099,10 +1230,13 @@ impl Sb4aApp {
                     } else {
                         self.revert_select();
                         self.nodes_error = Some("节点切换结果解析失败".to_owned());
+                        self.show_toast("节点切换失败：结果无法解析");
                     }
                 } else {
+                    let text = select_error_text(&cli_error(&result));
                     self.revert_select();
-                    self.nodes_error = Some(select_error_text(&cli_error(&result)));
+                    self.nodes_error = Some(text.clone());
+                    self.show_toast(text);
                 }
             }
             Pending::Delay => {
@@ -1110,12 +1244,14 @@ impl Sb4aApp {
                     match parse_delays(&result.stdout) {
                         Ok(delays) => {
                             self.delays = delays;
+                            self.delay_at = Some(Instant::now());
                             self.nodes_error = None;
                         }
                         Err(err) => self.nodes_error = Some(err),
                     }
                 } else {
                     self.delays.clear();
+                    self.delay_at = None;
                     self.nodes_error = Some(nodes_error_text(&cli_error(&result)));
                 }
             }
@@ -1387,6 +1523,81 @@ impl Sb4aApp {
                     self.last_error = Some(text.clone());
                     self.rulesets_error = Some(text);
                 }
+            }
+            Pending::TailscaleExit => {
+                let on_page = self.show_tailscale || self.show_tailscale_exit.is_some();
+                if result.success {
+                    self.tailscale_error = None;
+                    let message = "出口节点已更新";
+                    self.tailscale_notice = Some(message.to_owned());
+                    if !on_page {
+                        self.show_toast(message);
+                    }
+                } else {
+                    let message = tailscale_error_text(&cli_error(&result));
+                    self.tailscale_error = Some(message.clone());
+                    self.tailscale_notice = None;
+                    if !on_page {
+                        self.show_toast(&message);
+                    }
+                }
+                self.request_status();
+                // The public IP follows the newly chosen exit node.
+                self.refresh_ip(ctx);
+            }
+            Pending::TailscaleLogout => {
+                let on_page = self.show_tailscale || self.show_tailscale_exit.is_some();
+                self.tailscale_logout_confirm = None;
+                if result.success {
+                    self.tailscale_error = None;
+                    let message = "已退出 Tailscale，请重新登录";
+                    self.tailscale_notice = Some(message.to_owned());
+                    if !on_page {
+                        self.show_toast(message);
+                    }
+                } else {
+                    let message = tailscale_error_text(&cli_error(&result));
+                    self.tailscale_error = Some(message.clone());
+                    self.tailscale_notice = None;
+                    if !on_page {
+                        self.show_toast(&message);
+                    }
+                }
+                self.request_status();
+                self.refresh_ip(ctx);
+            }
+            Pending::TailscaleEnable => {
+                let on_page = self.show_tailscale || self.show_tailscale_exit.is_some();
+                if result.success {
+                    self.tailscale_error = None;
+                    let already = serde_json::from_str::<serde_json::Value>(result.stdout.trim())
+                        .ok()
+                        .and_then(|value| value.get("enabled").and_then(|value| value.as_bool()))
+                        == Some(false);
+                    self.show_toast(if already {
+                        "当前配置已有 Tailscale 端点"
+                    } else {
+                        "Tailscale 已启用，正在等待登录链接"
+                    });
+                } else {
+                    let message = tailscale_error_text(&cli_error(&result));
+                    self.tailscale_error = Some(message.clone());
+                    if !on_page {
+                        self.show_toast(&message);
+                    }
+                }
+                self.request_status();
+            }
+            Pending::TailscaleName => {
+                if result.success {
+                    self.tailscale_error = None;
+                    self.show_tailscale_name = None;
+                    self.tailscale_name.clear();
+                    self.tailscale_notice = Some("设备名称已保存".to_owned());
+                } else {
+                    self.tailscale_error = Some(tailscale_error_text(&cli_error(&result)));
+                }
+                self.request_status();
             }
             Pending::Start | Pending::Stop | Pending::Restart => {
                 if result.success {
@@ -1662,7 +1873,9 @@ impl Sb4aApp {
         self.select_prev = None;
         self.nodes.clear();
         self.groups.clear();
+        self.search_index.clear();
         self.delays.clear();
+        self.delay_at = None;
         self.nodes_error = None;
     }
 
@@ -1671,11 +1884,114 @@ impl Sb4aApp {
         self.toast_at = Instant::now();
     }
 
+    fn haptic(&self, kind: Haptic) {
+        let sdk = AndroidApp::sdk_version();
+        let constant = match kind {
+            Haptic::Click => 6, // CONTEXT_CLICK
+            Haptic::Confirm if sdk >= 30 => 16,
+            Haptic::Confirm => 6,
+            Haptic::Reject if sdk >= 30 => 17,
+            Haptic::Reject => 0, // LONG_PRESS
+        };
+        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(self.android_app.vm_as_ptr().cast()) }) else {
+            return;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return;
+        };
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(self.android_app.activity_as_ptr().cast()) };
+        let _ = env.call_method(
+            &activity,
+            "performHapticFeedback",
+            "(I)Z",
+            &[jni::objects::JValue::Int(constant)],
+        );
+        let _ = env.exception_clear();
+        std::mem::forget(activity);
+    }
+
+    /// Hand the one-time Tailscale login URL to the browser. The URL is a
+    /// credential: it is never logged or shown as text.
+    fn open_login_url(&self, url: &str) -> bool {
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 4096 {
+            return false;
+        }
+        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(self.android_app.vm_as_ptr().cast()) }) else {
+            return false;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return false;
+        };
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(self.android_app.activity_as_ptr().cast()) };
+        // Everything created here is a local ref; pop the frame explicitly
+        // so the long-lived app thread never accumulates them.
+        let result = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+            let text = env.new_string(url)?;
+            let uri_class = env.find_class("android/net/Uri")?;
+            let uri = env
+                .call_static_method(
+                    uri_class,
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &[jni::objects::JValue::Object(&text)],
+                )?
+                .l()?;
+            let intent_class = env.find_class("android/content/Intent")?;
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object(
+                intent_class,
+                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &[
+                    jni::objects::JValue::Object(&action),
+                    jni::objects::JValue::Object(&uri),
+                ],
+            )?;
+            env.call_method(
+                &activity,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[jni::objects::JValue::Object(&intent)],
+            )?;
+            Ok(())
+        });
+        let opened = result.is_ok();
+        if let Err(err) = result {
+            log::warn!("failed to open login url: {err}");
+            let _ = env.exception_clear();
+        }
+        std::mem::forget(activity);
+        opened
+    }
+
     fn revert_select(&mut self) {
         if let Some((tag, now)) = self.select_prev.take() {
             if let Some(group) = self.groups.iter_mut().find(|group| group.tag == tag) {
                 group.now = now;
             }
+        }
+    }
+
+    /// Move the pill immediately. Only one action can be queued, so a newer
+    /// pick drops an older optimistic move instead of leaving it unapplied.
+    fn stage_select(&mut self, group: &str, tag: &str) {
+        if self
+            .select_prev
+            .as_ref()
+            .is_some_and(|(prev, _)| prev != group)
+        {
+            self.revert_select();
+        }
+        if self.select_prev.is_none() {
+            self.select_prev = self
+                .groups
+                .iter()
+                .find(|item| item.tag == group)
+                .map(|item| (item.tag.clone(), item.now.clone()));
+        }
+        if let Some(item) = self.groups.iter_mut().find(|item| item.tag == group) {
+            item.now = tag.to_owned();
         }
     }
 
@@ -1739,6 +2055,9 @@ impl Sb4aApp {
             || self.show_group.is_some()
             || self.show_sub.is_some()
             || self.show_sub_add
+            || self.show_tailscale
+            || self.show_tailscale_exit.is_some()
+            || self.show_tailscale_name.is_some()
     }
 
     fn refresh_manage_section(&mut self, ctx: &egui::Context) {
@@ -1749,7 +2068,34 @@ impl Sb4aApp {
         }
     }
 
-    fn do_action(&mut self, ctx: &egui::Context, action: UiAction) {
+    fn do_action(&mut self, ctx: &egui::Context, action: UiAction, haptic: bool) {
+        // A committed action means typing is done; drop the IME so it cannot
+        // cover the result.
+        ctx.memory_mut(|mem| mem.stop_text_input());
+        if haptic {
+            let confirm = matches!(
+                &action,
+                UiAction::Start
+                    | UiAction::Stop
+                    | UiAction::Restart
+                    | UiAction::Autostart(_)
+                    | UiAction::SelectNode { .. }
+                    | UiAction::UseProfile(_)
+                    | UiAction::AddSub
+                    | UiAction::UpdateSub(_)
+                    | UiAction::RemoveSub(_)
+                    | UiAction::ImportConfig
+                    | UiAction::ImportFile(_)
+                    | UiAction::SetShare(_)
+                    | UiAction::SetTailscaleExit { .. }
+                    | UiAction::TailscaleLogout(_)
+            );
+            self.haptic(if confirm {
+                Haptic::Confirm
+            } else {
+                Haptic::Click
+            });
+        }
         // A background read must never make a tap wait. Abandon it and let
         // the action take the pipe; the read's late result is dropped by the
         // command generation. UI-only actions can run alongside the read.
@@ -1776,20 +2122,25 @@ impl Sb4aApp {
                     | UiAction::ReadClipboard
                     | UiAction::ReadSubClipboard
                     | UiAction::ConfirmRemoveSub
+                    | UiAction::OpenTailscale
+                    | UiAction::OpenTailscaleExit(_)
+                    | UiAction::ArmTailscaleLogout(_)
+                    | UiAction::OpenTailscaleLogin(_)
             )
         {
+            if let UiAction::SelectNode { group, tag } = &action {
+                self.stage_select(group, tag);
+                self.show_toast(format!("已排队：{}", display_tag(tag)));
+            } else {
+                // The previous queued action will never run; undo its
+                // optimistic move.
+                self.revert_select();
+                self.show_toast("测速进行中，操作已排队");
+            }
             self.queued_action = Some(action);
-            self.show_toast("测速进行中，操作已排队");
             return;
         }
         match action {
-            UiAction::RefreshStatus => {
-                self.refresh_logs_next = true;
-                self.request_status();
-                if self.tab == Tab::Dashboard {
-                    self.refresh_ip(ctx);
-                }
-            }
             UiAction::RefreshLogs => self.refresh_logs(ctx),
             UiAction::Start => self.spawn(ctx, Pending::Start, bridge_args(&["start"])),
             UiAction::Stop => self.spawn(ctx, Pending::Stop, bridge_args(&["stop"])),
@@ -1808,6 +2159,12 @@ impl Sb4aApp {
                         Tab::Settings => {
                             self.show_logs = false;
                             self.show_rulesets = false;
+                            self.show_tailscale = false;
+                            self.show_tailscale_exit = None;
+                            self.show_tailscale_name = None;
+                            self.tailscale_error = None;
+                            self.tailscale_notice = None;
+                            self.tailscale_logout_confirm = None;
                             self.clear_share_error();
                             self.share_notice = None;
                             self.refresh_share_next = true;
@@ -1831,6 +2188,10 @@ impl Sb4aApp {
                 self.tab = tab;
                 self.show_logs = false;
                 self.show_rulesets = false;
+                self.show_tailscale = false;
+                self.show_tailscale_exit = None;
+                self.show_tailscale_name = None;
+                self.tailscale_logout_confirm = None;
                 self.show_group = None;
                 self.clear_import();
                 self.clear_subs();
@@ -1880,6 +2241,9 @@ impl Sb4aApp {
                 self.tab = Tab::Settings;
                 self.show_logs = true;
                 self.show_rulesets = false;
+                self.show_tailscale = false;
+                self.show_tailscale_exit = None;
+                self.show_tailscale_name = None;
                 self.show_group = None;
                 self.clear_import();
                 self.clear_subs();
@@ -1891,6 +2255,8 @@ impl Sb4aApp {
             UiAction::OpenGroup(tag) => {
                 self.manage_section = ManageSection::Nodes;
                 self.show_group = Some(tag);
+                self.group_query.clear();
+                self.group_reset_scroll = true;
                 self.nodes_error = None;
             }
             UiAction::ToggleGroups => {
@@ -1991,14 +2357,7 @@ impl Sb4aApp {
             UiAction::SelectNode { group, tag } => {
                 if self.pending.is_none() && !group.is_empty() && !tag.is_empty() {
                     self.nodes_error = None;
-                    self.select_prev = self
-                        .groups
-                        .iter()
-                        .find(|item| item.tag == group)
-                        .map(|item| (item.tag.clone(), item.now.clone()));
-                    if let Some(item) = self.groups.iter_mut().find(|item| item.tag == group) {
-                        item.now = tag.clone();
-                    }
+                    self.stage_select(&group, &tag);
                     self.spawn_with_input(
                         ctx,
                         Pending::Select,
@@ -2018,6 +2377,7 @@ impl Sb4aApp {
             UiAction::TestNodes => {
                 if self.pending.is_none() && !self.nodes.is_empty() {
                     self.delays.clear();
+                    self.delay_at = None;
                     self.nodes_error = None;
                     self.spawn(ctx, Pending::Delay, bridge_args(&["delay"]));
                 }
@@ -2073,14 +2433,6 @@ impl Sb4aApp {
                     );
                 }
             }
-            UiAction::RefreshSettings => {
-                if self.pending.is_none() {
-                    self.clear_share_error();
-                    self.share_notice = None;
-                    self.refresh_share_next = true;
-                    self.request_status();
-                }
-            }
             UiAction::SetShare(enabled) => {
                 if self.pending.is_none() {
                     self.clear_share_error();
@@ -2121,6 +2473,9 @@ impl Sb4aApp {
                 self.tab = Tab::Settings;
                 self.show_logs = false;
                 self.show_rulesets = true;
+                self.show_tailscale = false;
+                self.show_tailscale_exit = None;
+                self.show_tailscale_name = None;
                 self.rulesets_error = None;
                 self.rulesets_notice = None;
                 self.notice = None;
@@ -2142,8 +2497,153 @@ impl Sb4aApp {
                     self.spawn(ctx, Pending::Ruleset, bridge_args(&["ruleset", "update"]));
                 }
             }
+            UiAction::OpenTailscale => {
+                self.tab = Tab::Settings;
+                self.show_logs = false;
+                self.show_rulesets = false;
+                self.show_tailscale = true;
+                self.show_tailscale_exit = None;
+                self.show_tailscale_name = None;
+                self.tailscale_error = None;
+                self.tailscale_notice = None;
+                self.tailscale_logout_confirm = None;
+                self.notice = None;
+                self.request_status();
+            }
+            UiAction::OpenTailscaleExit(endpoint) => {
+                if self
+                    .tailscale
+                    .as_ref()
+                    .is_some_and(|status| status.endpoints.iter().any(|item| item.tag == endpoint))
+                {
+                    self.show_tailscale_exit = Some(endpoint);
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.tailscale_logout_confirm = None;
+                }
+            }
+            UiAction::OpenTailscaleName(endpoint) => {
+                if let Some(item) = self
+                    .tailscale
+                    .as_ref()
+                    .and_then(|status| status.endpoints.iter().find(|item| item.tag == endpoint))
+                {
+                    self.tailscale_name = if item.hostname.is_empty() {
+                        TAILSCALE_DEFAULT_HOSTNAME.to_owned()
+                    } else {
+                        item.hostname.clone()
+                    };
+                    self.show_tailscale_name = Some(endpoint);
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.tailscale_logout_confirm = None;
+                }
+            }
+            UiAction::SetTailscaleName(name) => {
+                if self.pending.is_none()
+                    && !name.is_empty()
+                    && let Some(endpoint) = self.show_tailscale_name.clone()
+                {
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.spawn(
+                        ctx,
+                        Pending::TailscaleName,
+                        bridge_args(&["tailscale", "hostname", endpoint.as_str(), name.as_str()]),
+                    );
+                }
+            }
+            UiAction::SetTailscaleExit {
+                endpoint,
+                stable_id,
+            } => {
+                if self.pending.is_none() && !endpoint.is_empty() {
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    let stable = if stable_id.is_empty() {
+                        "-"
+                    } else {
+                        stable_id.as_str()
+                    };
+                    self.spawn(
+                        ctx,
+                        Pending::TailscaleExit,
+                        bridge_args(&["tailscale", "exit-node", endpoint.as_str(), stable]),
+                    );
+                }
+            }
+            UiAction::EnableTailscale => {
+                if self.pending.is_none() {
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.spawn(
+                        ctx,
+                        Pending::TailscaleEnable,
+                        bridge_args(&["tailscale", "enable"]),
+                    );
+                }
+            }
+            UiAction::ArmTailscaleLogout(endpoint) => {
+                self.tailscale_logout_confirm = self
+                    .tailscale
+                    .as_ref()
+                    .and_then(|status| status.endpoints.iter().find(|item| item.tag == endpoint))
+                    .map(|item| TailscaleConfirm {
+                        tag: item.tag.clone(),
+                        state: item.state.clone(),
+                        auth_url: item.auth_url.clone(),
+                    });
+            }
+            UiAction::TailscaleLogout(endpoint) => {
+                if self.pending.is_none() && !endpoint.is_empty() {
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.spawn(
+                        ctx,
+                        Pending::TailscaleLogout,
+                        bridge_args(&["tailscale", "logout", endpoint.as_str()]),
+                    );
+                }
+            }
+            UiAction::OpenTailscaleLogin(endpoint) => {
+                self.tailscale_error = None;
+                self.tailscale_notice = None;
+                self.tailscale_logout_confirm = None;
+                let url = self
+                    .tailscale
+                    .as_ref()
+                    .and_then(|status| {
+                        status
+                            .endpoints
+                            .iter()
+                            .find(|item| item.tag == endpoint)
+                            .map(|item| item.auth_url.clone())
+                    })
+                    .unwrap_or_default();
+                if url.is_empty() {
+                    self.show_toast("登录链接还没有生成");
+                } else if !self.open_login_url(&url) {
+                    self.show_toast("无法打开登录链接");
+                }
+            }
             UiAction::Back => {
-                if self.show_sub_add {
+                if self.show_tailscale_name.is_some() {
+                    self.show_tailscale_name = None;
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.tailscale_logout_confirm = None;
+                } else if self.show_tailscale_exit.is_some() {
+                    self.show_tailscale_exit = None;
+                    self.show_tailscale_name = None;
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.tailscale_logout_confirm = None;
+                } else if self.show_tailscale {
+                    self.show_tailscale = false;
+                    self.tailscale_error = None;
+                    self.tailscale_notice = None;
+                    self.tailscale_logout_confirm = None;
+                } else if self.show_sub_add {
                     self.show_sub_add = false;
                     self.subs_error = None;
                     self.sub_action_error = None;
@@ -2176,7 +2676,7 @@ impl App for Sb4aApp {
             if egui::containers::Popup::is_any_open(ui.ctx()) {
                 egui::containers::Popup::close_all(ui.ctx());
             } else if self.sub_page_open() {
-                self.do_action(ui.ctx(), UiAction::Back);
+                self.do_action(ui.ctx(), UiAction::Back, false);
             } else {
                 // winit consumes the Android back key, so ViewportCommand::Close
                 // alone never reaches the native activity. Finish it and exit the
@@ -2244,7 +2744,11 @@ impl App for Sb4aApp {
             || deferred_section == Some(ManageSection::Profiles);
         let nodes = self.nodes.clone();
         let groups = self.groups.clone();
+        // Moved out for the frame instead of cloned; the page draws with it by
+        // reference and it goes back before any action runs.
+        let search_index = std::mem::take(&mut self.search_index);
         let delays = self.delays.clone();
+        let delay_at = self.delay_at;
         let nodes_error = self.nodes_error.clone();
         let groups_expanded = self.groups_expanded;
         let loading_nodes =
@@ -2262,6 +2766,25 @@ impl App for Sb4aApp {
         let rulesets_error = self.rulesets_error.clone();
         let rulesets_notice = self.rulesets_notice.clone();
         let loading_rulesets = self.pending == Some(Pending::Rulesets);
+        let tailscale = if tab == Tab::Settings {
+            self.tailscale.clone()
+        } else {
+            None
+        };
+        let tailscale_error = self.tailscale_error.clone();
+        let tailscale_notice = self.tailscale_notice.clone();
+        let show_tailscale = self.show_tailscale;
+        let show_tailscale_exit = self.show_tailscale_exit.clone();
+        let show_tailscale_name = self.show_tailscale_name.clone();
+        let mut tailscale_name = self.tailscale_name.clone();
+        let tailscale_logout_confirm = self.tailscale_logout_confirm.clone();
+        let tailscale_busy = matches!(
+            self.pending,
+            Some(Pending::TailscaleExit)
+                | Some(Pending::TailscaleLogout)
+                | Some(Pending::TailscaleEnable)
+                | Some(Pending::TailscaleName)
+        );
         let show_sub = self.show_sub.clone();
         let show_sub_add = self.show_sub_add;
         let subscriptions = self.subscriptions.clone();
@@ -2282,6 +2805,9 @@ impl App for Sb4aApp {
             .as_ref()
             .and_then(|tag| groups.iter().find(|group| &group.tag == tag))
             .cloned();
+        let mut group_query = self.group_query.clone();
+        let mut group_sort_delay = self.group_sort_delay;
+        let mut group_reset_scroll = self.group_reset_scroll;
         let active_sub = show_sub
             .as_ref()
             .and_then(|name| subscriptions.iter().find(|sub| &sub.name == name))
@@ -2345,11 +2871,49 @@ impl App for Sb4aApp {
                             show_sub.is_some(),
                             show_sub_add,
                             show_group.is_some(),
+                            show_tailscale,
+                            show_tailscale_exit.is_some(),
+                            show_tailscale_name.is_some(),
                             controls_enabled,
                             &mut action,
                         );
                         ui.add_space(4.0);
                         progress_bar(ui, &p, busy_flag);
+                        let sub_page = if show_logs {
+                            1
+                        } else if show_rulesets {
+                            2
+                        } else if show_import {
+                            3
+                        } else if show_sub_add {
+                            4
+                        } else if show_sub.is_some() {
+                            5
+                        } else if show_group.is_some() {
+                            6
+                        } else if show_tailscale_name.is_some() {
+                            9
+                        } else if show_tailscale_exit.is_some() {
+                            7
+                        } else if show_tailscale {
+                            8
+                        } else {
+                            0
+                        };
+                        let page_sig = (tab as u8, manage_section as u8, sub_page);
+                        if page_sig != self.page_sig {
+                            self.page_sig = page_sig;
+                            self.page_at = Instant::now();
+                        }
+                        let enter = (self.page_at.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+                        let enter = 1.0 - (1.0 - enter).powi(3);
+                        if enter < 1.0 {
+                            ui.ctx().request_repaint_after(Duration::from_millis(16));
+                        }
+                        // Fade-through for page changes; the app bar and the
+                        // progress line stay put.
+                        ui.set_opacity(enter);
+                        ui.add_space(8.0 * (1.0 - enter));
                         match tab {
                             Tab::Dashboard => {
                                 egui::ScrollArea::vertical()
@@ -2473,10 +3037,15 @@ impl App for Sb4aApp {
                                         &p,
                                         group,
                                         &nodes,
+                                        &search_index,
                                         &delays,
+                                        delay_at,
                                         nodes_error.as_deref(),
                                         testing_nodes,
                                         controls_enabled,
+                                        &mut group_query,
+                                        &mut group_sort_delay,
+                                        &mut group_reset_scroll,
                                         &mut action,
                                     );
                                 } else {
@@ -2540,7 +3109,150 @@ impl App for Sb4aApp {
                                 }
                             }
                             Tab::Settings => {
-                                if show_rulesets {
+                                let core_known = status.is_some();
+                                let core_running = status
+                                    .as_ref()
+                                    .is_some_and(|state| state.phase == "connected");
+                                if let Some(tag) = &show_tailscale_name {
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.add_space(10.0);
+                                            if let Some(err) =
+                                                tailscale_error.as_ref().or(error.as_ref())
+                                            {
+                                                error_banner(ui, &p, err);
+                                                ui.add_space(14.0);
+                                            } else if let Some(notice) = &tailscale_notice {
+                                                success_banner(ui, &p, notice);
+                                                ui.add_space(14.0);
+                                            }
+                                            if !core_known {
+                                                tailscale_empty(
+                                                    ui,
+                                                    &p,
+                                                    "正在读取核心状态",
+                                                    "正在连接模块。",
+                                                );
+                                            } else if !core_running {
+                                                if tailscale_busy {
+                                                    // `apply` restarts the core; the
+                                                    // command is still in flight.
+                                                    tailscale_empty(
+                                                        ui,
+                                                        &p,
+                                                        "正在重启核心…",
+                                                        "配置已写入，核心正在重新启动，请稍候。",
+                                                    );
+                                                } else {
+                                                    tailscale_empty(
+                                                        ui,
+                                                        &p,
+                                                        "核心未运行",
+                                                        "启动核心后才能修改设备名称。",
+                                                    );
+                                                }
+                                            } else if tailscale.is_none() {
+                                                tailscale_empty(
+                                                    ui,
+                                                    &p,
+                                                    "正在读取 Tailscale 状态",
+                                                    "状态随核心每秒刷新。",
+                                                );
+                                            } else {
+                                                tailscale_name_page(
+                                                    ui,
+                                                    &p,
+                                                    tag,
+                                                    &mut tailscale_name,
+                                                    tailscale_busy,
+                                                    controls_enabled,
+                                                    &mut action,
+                                                );
+                                            }
+                                            ui.add_space(24.0);
+                                        });
+                                } else if let Some(tag) = &show_tailscale_exit {
+                                    let endpoint = tailscale.as_ref().and_then(|status| {
+                                        status.endpoints.iter().find(|item| &item.tag == tag)
+                                    });
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.add_space(10.0);
+                                            if let Some(err) =
+                                                tailscale_error.as_ref().or(error.as_ref())
+                                            {
+                                                error_banner(ui, &p, err);
+                                                ui.add_space(14.0);
+                                            } else if let Some(notice) = &tailscale_notice {
+                                                success_banner(ui, &p, notice);
+                                                ui.add_space(14.0);
+                                            }
+                                            if !core_known {
+                                                tailscale_empty(
+                                                    ui,
+                                                    &p,
+                                                    "正在读取核心状态",
+                                                    "正在连接模块。",
+                                                );
+                                            } else if !core_running {
+                                                tailscale_empty(
+                                                    ui,
+                                                    &p,
+                                                    "核心未运行",
+                                                    "启动核心后才能切换 Tailscale 出口节点。",
+                                                );
+                                            } else if tailscale.is_none() {
+                                                // The bridge dropped the last snapshot.
+                                                tailscale_empty(
+                                                    ui,
+                                                    &p,
+                                                    "正在读取 Tailscale 状态",
+                                                    "状态随核心每秒刷新。",
+                                                );
+                                            } else {
+                                                tailscale_exit_page(
+                                                    ui,
+                                                    &p,
+                                                    tag,
+                                                    endpoint,
+                                                    core_running,
+                                                    tailscale_busy,
+                                                    controls_enabled,
+                                                    &mut action,
+                                                );
+                                            }
+                                            ui.add_space(24.0);
+                                        });
+                                } else if show_tailscale {
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.add_space(10.0);
+                                            if let Some(err) =
+                                                tailscale_error.as_ref().or(error.as_ref())
+                                            {
+                                                error_banner(ui, &p, err);
+                                                ui.add_space(14.0);
+                                            } else if let Some(notice) = &tailscale_notice {
+                                                success_banner(ui, &p, notice);
+                                                ui.add_space(14.0);
+                                            }
+                                            tailscale_page(
+                                                ui,
+                                                &p,
+                                                tailscale.as_ref(),
+                                                core_known,
+                                                core_running,
+                                                tailscale_logout_confirm.as_ref(),
+                                                tailscale_busy,
+                                                controls_enabled,
+                                                &mut action,
+                                            );
+                                            ui.add_space(24.0);
+                                        });
+                                } else if show_rulesets {
                                     egui::ScrollArea::vertical()
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
@@ -2572,9 +3284,6 @@ impl App for Sb4aApp {
                                 } else {
                                     let share_on =
                                         share.as_ref().is_some_and(|share| share.enabled);
-                                    let core_running = status
-                                        .as_ref()
-                                        .is_some_and(|state| state.phase == "connected");
                                     let banner_error = share_error.as_deref().or(error.as_deref());
                                     let banner_notice =
                                         share_notice.as_deref().or(notice.as_deref());
@@ -2586,10 +3295,12 @@ impl App for Sb4aApp {
                                         loading_share,
                                         toggling_share,
                                         refreshing_share,
+                                        core_known,
                                         core_running,
                                         share_on,
                                         banner_error,
                                         banner_notice,
+                                        tailscale.as_ref(),
                                         controls_enabled,
                                         &mut action,
                                     );
@@ -2599,37 +3310,58 @@ impl App for Sb4aApp {
                     });
             });
 
+        self.search_index = search_index;
         if sub_name != self.sub_name {
             self.sub_name = sub_name;
+        }
+        if tailscale_name != self.tailscale_name {
+            self.tailscale_name = tailscale_name;
         }
         if sub_url != self.sub_url {
             self.sub_url = sub_url;
         }
+        if group_query != self.group_query {
+            self.group_query = group_query;
+        }
+        if group_sort_delay != self.group_sort_delay {
+            self.group_sort_delay = group_sort_delay;
+        }
+        if group_reset_scroll != self.group_reset_scroll {
+            self.group_reset_scroll = group_reset_scroll;
+        }
         if let Some(action) = action {
-            self.do_action(ui.ctx(), action);
+            self.do_action(ui.ctx(), action, true);
         }
 
         if self.toast.is_some() {
-            if self.toast_at.elapsed() >= Duration::from_millis(2200) {
+            let age = self.toast_at.elapsed().as_secs_f32();
+            if age >= 2.2 {
                 self.toast = None;
             } else {
+                let fade_in = (age / 0.15).clamp(0.0, 1.0);
+                let fade_out = ((2.2 - age) / 0.18).clamp(0.0, 1.0);
+                let alpha = fade_in.min(fade_out);
+                let ease = 1.0 - (1.0 - fade_in).powi(3);
+                let bg = with_alpha(p.on_page, (alpha * 255.0).round() as u8);
+                let fg = with_alpha(p.page, (alpha * 255.0).round() as u8);
                 let text = self.toast.as_deref().unwrap_or_default();
                 egui::Area::new(egui::Id::unique("sb4a-toast"))
                     .interactable(false)
                     .anchor(
                         egui::Align2::CENTER_BOTTOM,
-                        egui::vec2(0.0, -(NAV_HEIGHT + safe_bottom + 16.0)),
+                        egui::vec2(0.0, -(NAV_HEIGHT + safe_bottom + 16.0) + 8.0 * (1.0 - ease)),
                     )
                     .show(ui.ctx(), |ui| {
                         egui::Frame::NONE
-                            .fill(p.on_page)
+                            .fill(bg)
                             .corner_radius(egui::CornerRadius::same(12))
                             .inner_margin(egui::Margin::symmetric(14, 10))
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new(text).size(13.0).color(p.page));
+                                ui.label(egui::RichText::new(text).size(13.0).color(fg));
                             });
                     });
-                ui.ctx().request_repaint_after(Duration::from_millis(150));
+                let wait = if alpha < 0.999 { 16 } else { 150 };
+                ui.ctx().request_repaint_after(Duration::from_millis(wait));
             }
         }
     }
@@ -2661,6 +3393,10 @@ enum Pending {
     Stop,
     Restart,
     Autostart(bool),
+    TailscaleExit,
+    TailscaleLogout,
+    TailscaleEnable,
+    TailscaleName,
 }
 
 impl Pending {
@@ -2681,7 +3417,6 @@ impl Pending {
 }
 
 enum UiAction {
-    RefreshStatus,
     RefreshLogs,
     Start,
     Stop,
@@ -2711,10 +3446,18 @@ enum UiAction {
     ImportConfig,
     ImportFile(String),
     ExportConfig,
-    RefreshSettings,
     SetShare(bool),
     RefreshShareRouting,
     UpdateRulesets,
+    OpenTailscale,
+    OpenTailscaleExit(String),
+    OpenTailscaleName(String),
+    SetTailscaleExit { endpoint: String, stable_id: String },
+    SetTailscaleName(String),
+    EnableTailscale,
+    ArmTailscaleLogout(String),
+    TailscaleLogout(String),
+    OpenTailscaleLogin(String),
     Back,
 }
 
@@ -2732,6 +3475,11 @@ impl UiAction {
                 | UiAction::ConfirmRemoveSub
                 | UiAction::ReadClipboard
                 | UiAction::ReadSubClipboard
+                | UiAction::OpenTailscale
+                | UiAction::OpenTailscaleExit(_)
+                | UiAction::OpenTailscaleName(_)
+                | UiAction::ArmTailscaleLogout(_)
+                | UiAction::OpenTailscaleLogin(_)
         )
     }
 }
@@ -2795,11 +3543,17 @@ fn row_press(
     rows: usize,
     response: &egui::Response,
 ) {
-    if response.is_pointer_button_down_on() || response.hovered() {
+    let pressed = response.is_pointer_button_down_on() || response.hovered();
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("row-press"),
+        pressed,
+        if pressed { 0.09 } else { 0.2 },
+    );
+    if t > 0.0 {
         ui.painter().rect_filled(
             rect,
             row_corner(index, rows),
-            with_alpha(p.on_page, if p.dark { 6 } else { 5 }),
+            with_alpha(p.on_page, (26.0 * t) as u8),
         );
     }
 }
@@ -2851,11 +3605,13 @@ fn section_header_toggle(
         egui::Align2::LEFT_CENTER,
     );
     let label = if expanded { "收起" } else { "显示全部" };
-    let color = if response.is_pointer_button_down_on() {
-        mix(p.primary, p.on_page, 0.18)
-    } else {
-        p.primary
-    };
+    let pressed = response.is_pointer_button_down_on();
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        pressed,
+        if pressed { 0.09 } else { 0.2 },
+    );
+    let color = mix(p.primary, p.on_page, 0.18 * t);
     let font = egui::FontId::proportional(13.0);
     let label_width = text_width(ui, label, font.clone());
     let chevron_x = rect.right() - 10.0;
@@ -2894,11 +3650,21 @@ fn app_bar(
     show_sub_detail: bool,
     show_sub_add: bool,
     show_group: bool,
+    show_tailscale: bool,
+    show_tailscale_exit: bool,
+    show_tailscale_name: bool,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    let subpage =
-        show_logs || show_rulesets || show_import || show_group || show_sub_detail || show_sub_add;
+    let subpage = show_logs
+        || show_rulesets
+        || show_import
+        || show_group
+        || show_sub_detail
+        || show_sub_add
+        || show_tailscale
+        || show_tailscale_exit
+        || show_tailscale_name;
     let title = if show_sub_add {
         "添加订阅"
     } else if show_sub_detail {
@@ -2907,6 +3673,12 @@ fn app_bar(
         "导入配置"
     } else if show_group {
         "代理组"
+    } else if show_tailscale_name {
+        "设备名称"
+    } else if show_tailscale_exit {
+        "出口节点"
+    } else if show_tailscale {
+        "Tailscale"
     } else if show_rulesets {
         "规则集"
     } else if show_logs {
@@ -2932,7 +3704,14 @@ fn app_bar(
             egui::Align2::LEFT_CENTER,
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if show_import || show_group || show_sub_detail || show_sub_add {
+            if show_import
+                || show_group
+                || show_sub_detail
+                || show_sub_add
+                || show_tailscale
+                || show_tailscale_exit
+                || show_tailscale_name
+            {
                 return;
             }
             if show_logs {
@@ -2957,12 +3736,6 @@ fn app_bar(
                     }
                     ManageSection::Profiles => {}
                 }
-            } else if refresh_button(ui, p, enabled).clicked() {
-                *action = Some(if tab == Tab::Settings {
-                    UiAction::RefreshSettings
-                } else {
-                    UiAction::RefreshStatus
-                });
             }
         });
     });
@@ -3016,19 +3789,19 @@ fn app_bar_button(
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), sense);
-    if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
-        ui.painter().circle_filled(
-            rect.center(),
-            20.0,
-            with_alpha(
-                p.on_page,
-                if response.is_pointer_button_down_on() {
-                    14
-                } else {
-                    8
-                },
-            ),
-        );
+    let pressed = enabled && (response.hovered() || response.is_pointer_button_down_on());
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        pressed,
+        if response.is_pointer_button_down_on() {
+            0.09
+        } else {
+            0.2
+        },
+    );
+    if t > 0.0 {
+        ui.painter()
+            .circle_filled(rect.center(), 20.0, with_alpha(p.on_page, (14.0 * t) as u8));
     }
     let color = if enabled {
         p.on_page_variant
@@ -3289,11 +4062,16 @@ fn toggle_button(
     };
     let response = ui.interact(rect, ui.scope_id().with("start-toggle"), sense);
     let t = ui.ctx().animate_bool_with_time(response.id, running, 0.22);
-    let scale = if enabled && response.is_pointer_button_down_on() {
-        0.97
-    } else {
-        1.0
-    };
+    let press = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        enabled && response.is_pointer_button_down_on(),
+        if response.is_pointer_button_down_on() {
+            0.08
+        } else {
+            0.16
+        },
+    );
+    let scale = 1.0 - 0.03 * press;
     let radius = 40.0 * scale;
     let fill = if !enabled {
         p.tone2
@@ -4051,11 +4829,13 @@ fn settings_link_row(
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
+    let subtitle_width = (rect.right() - 34.0 - text_x).max(60.0);
+    let (subtitle, subtitle_font) = fit_text(ui, subtitle, 12.0, 10.0, subtitle_width);
     ui.painter().text(
         egui::pos2(text_x, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
         subtitle,
-        egui::FontId::proportional(12.0),
+        subtitle_font,
         p.on_page_variant,
     );
     draw_chevron(
@@ -4075,10 +4855,12 @@ fn settings_page(
     loading_share: bool,
     toggling_share: bool,
     refreshing_share: bool,
+    core_known: bool,
     core_running: bool,
     share_on: bool,
     banner_error: Option<&str>,
     banner_notice: Option<&str>,
+    tailscale: Option<&TailscaleStatus>,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
@@ -4171,6 +4953,25 @@ fn settings_page(
             }
 
             ui.add_space(16.0);
+            section_header(ui, p, "Tailscale");
+            let group = list_surface(ui, p, 1, 64.0);
+            let row = list_row_rect(group, 0, 64.0);
+            let summary = tailscale_summary(tailscale, core_known, core_running);
+            if settings_link_row(
+                ui,
+                p,
+                row,
+                0,
+                1,
+                "状态与登录",
+                &summary,
+                draw_tailscale_glyph,
+                enabled,
+            ) {
+                *action = Some(UiAction::OpenTailscale);
+            }
+
+            ui.add_space(16.0);
             section_header(ui, p, "维护");
             let group = list_surface(ui, p, 2, 64.0);
             let row0 = list_row_rect(group, 0, 64.0);
@@ -4241,6 +5042,840 @@ fn settings_page(
             );
             ui.add_space(24.0);
         });
+}
+
+fn tailscale_summary(
+    tailscale: Option<&TailscaleStatus>,
+    core_known: bool,
+    core_running: bool,
+) -> String {
+    if !core_known {
+        return "正在读取状态".to_owned();
+    }
+    if !core_running {
+        return "核心未运行".to_owned();
+    }
+    let Some(status) = tailscale else {
+        return "正在读取状态".to_owned();
+    };
+    if status.endpoints.is_empty() {
+        return "当前配置没有 Tailscale 端点".to_owned();
+    }
+    let total = status.endpoints.len();
+    if let Some(endpoint) = status.endpoints.iter().find(|item| item.state == "Running") {
+        let mut summary = if total > 1 {
+            let connected = status
+                .endpoints
+                .iter()
+                .filter(|item| item.state == "Running")
+                .count();
+            format!("{connected}/{total} 个端点已连接")
+        } else {
+            "已连接".to_owned()
+        };
+        if !endpoint.network.is_empty() {
+            summary.push_str(" · ");
+            summary.push_str(&endpoint.network);
+        }
+        return summary;
+    }
+    if status
+        .endpoints
+        .iter()
+        .any(|item| item.state == "NeedsLogin")
+    {
+        return if total > 1 {
+            format!("{total} 个端点 · 需要登录")
+        } else {
+            "需要登录".to_owned()
+        };
+    }
+    tailscale_state_text(&status.endpoints[0].state).to_owned()
+}
+
+fn tailscale_state_text(state: &str) -> &'static str {
+    match state {
+        "Running" => "已连接",
+        "NeedsLogin" => "需要登录",
+        "NeedsMachineAuth" => "等待设备批准",
+        "Starting" => "正在启动",
+        "Stopped" => "已停止",
+        "InUseOtherUser" => "被其他实例占用",
+        "NoState" => "未初始化",
+        "Unavailable" => "状态不可用",
+        "" => "正在读取",
+        _ => "状态未知",
+    }
+}
+
+fn tailscale_state_colors(p: &Palette, state: &str) -> (egui::Color32, egui::Color32) {
+    match state {
+        "Running" => (p.ok_container, p.on_ok_container),
+        "NeedsLogin" | "NeedsMachineAuth" => (p.warn_container, p.on_warn_container),
+        "Unavailable" => (p.error_container, p.on_error_container),
+        _ => (p.tone2, p.on_page_variant),
+    }
+}
+
+fn tailscale_note(ui: &mut egui::Ui, p: &Palette, text: &str) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
+    let (text, font) = fit_text(ui, text, 12.0, 10.0, rect.width() - 8.0);
+    ui.painter().text(
+        egui::pos2(rect.left() + 4.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        p.on_page_variant,
+    );
+}
+
+fn tailscale_empty(ui: &mut egui::Ui, p: &Palette, title: &str, subtitle: &str) {
+    let rect = list_surface(ui, p, 1, 124.0);
+    let (title, title_font) = fit_text(ui, title, 16.0, 13.0, rect.width() - 40.0);
+    text_semibold(
+        ui.painter(),
+        egui::pos2(rect.left() + 20.0, rect.top() + 44.0),
+        &title,
+        title_font,
+        p.on_page,
+        egui::Align2::LEFT_CENTER,
+    );
+    let (subtitle, subtitle_font) = fit_text(ui, subtitle, 12.0, 10.0, rect.width() - 40.0);
+    ui.painter().text(
+        egui::pos2(rect.left() + 20.0, rect.top() + 74.0),
+        egui::Align2::LEFT_CENTER,
+        subtitle,
+        subtitle_font,
+        p.on_page_variant,
+    );
+}
+
+fn tailscale_exit_name(endpoint: &TailscaleEndpoint) -> String {
+    let Some(exit) = &endpoint.exit_node else {
+        return "不使用".to_owned();
+    };
+    if !exit.hostname.is_empty() {
+        return exit.hostname.clone();
+    }
+    if let Some(option) = endpoint
+        .exit_node_options
+        .iter()
+        .find(|option| option.stable_id == exit.stable_id)
+    {
+        if !option.hostname.is_empty() {
+            return option.hostname.clone();
+        }
+        if !option.dns_name.is_empty() {
+            return option.dns_name.clone();
+        }
+    }
+    if !exit.dns_name.is_empty() {
+        return exit.dns_name.clone();
+    }
+    "已选择".to_owned()
+}
+
+enum TailscaleRow {
+    Info(&'static str, String),
+    Name,
+    Exit,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tailscale_page(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    status: Option<&TailscaleStatus>,
+    core_known: bool,
+    core_running: bool,
+    logout_confirm: Option<&TailscaleConfirm>,
+    busy: bool,
+    enabled: bool,
+    action: &mut Option<UiAction>,
+) {
+    if !core_known {
+        tailscale_empty(ui, p, "正在读取核心状态", "正在连接模块。");
+        return;
+    }
+    if !core_running {
+        if busy {
+            // Enabling Tailscale applies a new revision and restarts the core.
+            tailscale_empty(
+                ui,
+                p,
+                "正在重启核心…",
+                "配置已写入，核心正在重新启动，请稍候。",
+            );
+        } else {
+            tailscale_empty(
+                ui,
+                p,
+                "核心未运行",
+                "启动核心后在这里查看状态、登录和选择出口节点。",
+            );
+        }
+        return;
+    }
+    let Some(status) = status else {
+        tailscale_empty(ui, p, "正在读取 Tailscale 状态", "状态随核心每秒刷新。");
+        return;
+    };
+    if status.endpoints.is_empty() {
+        tailscale_empty(
+            ui,
+            p,
+            "当前配置没有 Tailscale 端点",
+            "启用后会在当前配置里加入 type: tailscale，再从这里登录。",
+        );
+        ui.add_space(12.0);
+        if busy {
+            tailscale_note(ui, p, "正在写入配置并重启核心…");
+        } else if full_button(
+            ui,
+            p,
+            "为当前配置启用 Tailscale",
+            true,
+            enabled,
+            "tailscale-enable",
+        )
+        .clicked()
+        {
+            *action = Some(UiAction::EnableTailscale);
+        }
+        return;
+    }
+    for (index, endpoint) in status.endpoints.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(20.0);
+        }
+        tailscale_endpoint_card(ui, p, endpoint);
+        ui.add_space(10.0);
+        if endpoint.state == "NeedsLogin" {
+            if endpoint.auth_url.is_empty() {
+                tailscale_note(ui, p, "正在等待 Tailscale 生成登录链接…");
+            } else {
+                tailscale_note(ui, p, "在浏览器中完成授权后，此设备会自动加入 tailnet。");
+                ui.add_space(6.0);
+                if full_button(
+                    ui,
+                    p,
+                    "打开登录链接",
+                    true,
+                    enabled && !busy,
+                    &format!("tailscale-login-{}", endpoint.tag),
+                )
+                .clicked()
+                {
+                    *action = Some(UiAction::OpenTailscaleLogin(endpoint.tag.clone()));
+                }
+            }
+            ui.add_space(12.0);
+        } else if endpoint.state == "NeedsMachineAuth" {
+            tailscale_note(ui, p, "此设备正在等待 Tailscale 管理台批准。");
+            ui.add_space(12.0);
+        }
+
+        let live = matches!(
+            endpoint.state.as_str(),
+            "Running" | "NeedsLogin" | "NeedsMachineAuth" | "InUseOtherUser"
+        );
+        let mut rows = Vec::new();
+        if !endpoint.network.is_empty() {
+            rows.push(TailscaleRow::Info("网络", endpoint.network.clone()));
+        }
+        if let Some(me) = &endpoint.me
+            && !me.ips.is_empty()
+        {
+            rows.push(TailscaleRow::Info("本机地址", me.ips.join(", ")));
+        }
+        if let Some(dns) = endpoint
+            .me
+            .as_ref()
+            .map(|me| me.dns_name.as_str())
+            .filter(|dns| !dns.is_empty())
+        {
+            rows.push(TailscaleRow::Info("MagicDNS", dns.to_owned()));
+        } else if !endpoint.magic_dns.is_empty() {
+            rows.push(TailscaleRow::Info("MagicDNS", endpoint.magic_dns.clone()));
+        }
+        rows.push(TailscaleRow::Name);
+        rows.push(TailscaleRow::Exit);
+        rows.push(TailscaleRow::Info(
+            "子网路由",
+            if endpoint.accept_routes {
+                "接受".to_owned()
+            } else {
+                "不接收".to_owned()
+            },
+        ));
+        if live && endpoint.peer_count > 0 {
+            rows.push(TailscaleRow::Info(
+                "可见设备",
+                format!("{} 台", endpoint.peer_count),
+            ));
+        }
+        if live {
+            rows.push(TailscaleRow::Info(
+                "登录方式",
+                if endpoint.key_auth {
+                    "密钥".to_owned()
+                } else {
+                    "浏览器授权".to_owned()
+                },
+            ));
+        }
+        let group = list_surface(ui, p, rows.len(), 56.0);
+        for (row_index, row) in rows.iter().enumerate() {
+            row_divider(ui, p, group, row_index, 56.0);
+            let rect = list_row_rect(group, row_index, 56.0);
+            match row {
+                TailscaleRow::Info(label, value) => {
+                    tailscale_info_row(ui, p, rect, label, value);
+                }
+                TailscaleRow::Name => {
+                    let value = if !endpoint.hostname.is_empty() {
+                        endpoint.hostname.clone()
+                    } else if let Some(me) = &endpoint.me
+                        && !me.hostname.is_empty()
+                    {
+                        me.hostname.clone()
+                    } else {
+                        "未设置".to_owned()
+                    };
+                    let id = format!("name-{}", endpoint.tag);
+                    let can_edit = enabled && !busy;
+                    if tailscale_link_row(
+                        ui,
+                        p,
+                        rect,
+                        row_index,
+                        rows.len(),
+                        "设备名称",
+                        &value,
+                        &id,
+                        can_edit,
+                    ) {
+                        *action = Some(UiAction::OpenTailscaleName(endpoint.tag.clone()));
+                    }
+                }
+                TailscaleRow::Exit => {
+                    let can_pick = endpoint.state == "Running" && enabled && !busy;
+                    let value = tailscale_exit_name(endpoint);
+                    if tailscale_link_row(
+                        ui,
+                        p,
+                        rect,
+                        row_index,
+                        rows.len(),
+                        "出口节点",
+                        &value,
+                        &endpoint.tag,
+                        can_pick,
+                    ) {
+                        *action = Some(UiAction::OpenTailscaleExit(endpoint.tag.clone()));
+                    }
+                }
+            }
+        }
+
+        if matches!(
+            endpoint.state.as_str(),
+            "Running" | "NeedsLogin" | "NeedsMachineAuth"
+        ) {
+            ui.add_space(16.0);
+            section_header(ui, p, "登录");
+            let armed = logout_confirm.is_some_and(|confirm| confirm.tag == endpoint.tag);
+            let label = if armed {
+                "再次点按确认退出"
+            } else {
+                "退出 Tailscale 登录"
+            };
+            if danger_button(ui, p, label, armed, enabled && !busy, "").clicked() {
+                *action = Some(if armed {
+                    UiAction::TailscaleLogout(endpoint.tag.clone())
+                } else {
+                    UiAction::ArmTailscaleLogout(endpoint.tag.clone())
+                });
+            }
+            tailscale_note(ui, p, "退出后需要在浏览器重新授权。");
+        }
+    }
+}
+
+/// Mirrors the CLI's `normalize_tailscale_hostname`; the CLI stays the
+/// authority and returns an error code if the two ever drift.
+fn tailscale_hostname_valid(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}
+
+fn tailscale_name_page(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    tag: &str,
+    name: &mut String,
+    busy: bool,
+    enabled: bool,
+    action: &mut Option<UiAction>,
+) {
+    tailscale_note(ui, p, &format!("端点 · {}", display_tag(tag)));
+    ui.add_space(6.0);
+    let rect = card(ui, p, 252.0);
+    let pad = 20.0;
+    let field_width = rect.width() - pad * 2.0;
+    ui.painter().text(
+        egui::pos2(rect.left() + pad, rect.top() + 30.0),
+        egui::Align2::LEFT_CENTER,
+        "设备名称",
+        egui::FontId::proportional(13.0),
+        p.on_page_variant,
+    );
+    let field = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + pad, rect.top() + 44.0),
+        egui::vec2(field_width, 52.0),
+    );
+    ui.painter()
+        .rect_filled(field, egui::CornerRadius::same(12), p.tone2);
+    ui.put(
+        field,
+        egui::TextEdit::singleline(name)
+            .id(egui::Id::unique("sb4a-tailscale-name"))
+            .font(egui::FontId::proportional(14.0))
+            .text_color(p.on_page)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(14, 14)))
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(TAILSCALE_DEFAULT_HOSTNAME)
+            .desired_width(f32::INFINITY),
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + pad, rect.top() + 122.0),
+        egui::Align2::LEFT_CENTER,
+        "1–63 个字符，只用英文、数字和连字符（-）。",
+        egui::FontId::proportional(12.0),
+        p.on_page_variant,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + pad, rect.top() + 148.0),
+        egui::Align2::LEFT_CENTER,
+        "保存后核心会重启；Tailscale 管理台中的设备名随之更新。",
+        egui::FontId::proportional(12.0),
+        p.on_page_variant,
+    );
+    let save = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + pad, rect.bottom() - pad - 48.0),
+        egui::vec2(field_width, 48.0),
+    );
+    let name_valid = tailscale_hostname_valid(name);
+    if action_button(
+        ui,
+        p,
+        save,
+        "保存并重启核心",
+        true,
+        enabled && !busy && name_valid,
+        "tailscale-name-save",
+    )
+    .clicked()
+    {
+        *action = Some(UiAction::SetTailscaleName(name.trim().to_owned()));
+    }
+}
+
+fn tailscale_endpoint_card(ui: &mut egui::Ui, p: &Palette, endpoint: &TailscaleEndpoint) {
+    let has_ips = endpoint.me.as_ref().is_some_and(|me| !me.ips.is_empty());
+    let rect = list_surface(ui, p, 1, if has_ips { 128.0 } else { 104.0 });
+    let left = rect.left() + 18.0;
+    let (fill, fg) = tailscale_state_colors(p, &endpoint.state);
+    let label = tailscale_state_text(&endpoint.state);
+    let label_font = egui::FontId::proportional(11.0);
+    let pill_width = text_width(ui, label, label_font.clone()) + 20.0;
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(left, rect.top() + 14.0),
+        egui::vec2(pill_width, 24.0),
+    );
+    ui.painter()
+        .rect_filled(pill, egui::CornerRadius::same(12), fill);
+    ui.painter().text(
+        pill.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        label_font,
+        fg,
+    );
+    let (tag, tag_font) = fit_text(
+        ui,
+        &display_tag(&endpoint.tag),
+        20.0,
+        14.0,
+        rect.width() - 36.0,
+    );
+    text_semibold(
+        ui.painter(),
+        egui::pos2(left, rect.top() + 58.0),
+        &tag,
+        tag_font,
+        p.on_page,
+        egui::Align2::LEFT_CENTER,
+    );
+    let mut subtitle = endpoint.network.clone();
+    if !endpoint.magic_dns.is_empty() {
+        if !subtitle.is_empty() {
+            subtitle.push_str(" · ");
+        }
+        subtitle.push_str(&endpoint.magic_dns);
+    }
+    if subtitle.is_empty() {
+        subtitle = endpoint.hostname.clone();
+    }
+    if subtitle.is_empty() {
+        subtitle = match endpoint.state.as_str() {
+            "NeedsLogin" => "尚未加入 tailnet".to_owned(),
+            "NeedsMachineAuth" => "等待管理台批准".to_owned(),
+            "Starting" => "正在连接控制面".to_owned(),
+            "Unavailable" => "控制面不可用".to_owned(),
+            "Stopped" => "已停止".to_owned(),
+            _ => String::new(),
+        };
+    }
+    if !subtitle.is_empty() {
+        let (subtitle, font) = fit_text(ui, &subtitle, 12.0, 10.0, rect.width() - 36.0);
+        ui.painter().text(
+            egui::pos2(left, rect.top() + 82.0),
+            egui::Align2::LEFT_CENTER,
+            subtitle,
+            font,
+            p.on_page_variant,
+        );
+    }
+    if let Some(me) = &endpoint.me
+        && !me.ips.is_empty()
+    {
+        let ips = me.ips.join("  ");
+        let (ips, font) = fit_text(ui, &ips, 12.0, 10.0, rect.width() - 36.0);
+        ui.painter().text(
+            egui::pos2(left, rect.top() + 104.0),
+            egui::Align2::LEFT_CENTER,
+            ips,
+            font,
+            p.on_page_variant,
+        );
+    }
+}
+
+fn tailscale_info_row(ui: &egui::Ui, p: &Palette, rect: egui::Rect, label: &str, value: &str) {
+    let label_font = egui::FontId::proportional(13.0);
+    let label_width = text_width(ui, label, label_font.clone());
+    ui.painter().text(
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        label_font,
+        p.on_page_variant,
+    );
+    let value_left = rect.left() + 16.0 + label_width + 12.0;
+    let max_width = (rect.right() - 16.0 - value_left).max(60.0);
+    let (value, font) = fit_text(ui, value, 13.0, 10.0, max_width);
+    ui.painter().text(
+        egui::pos2(rect.right() - 16.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        font,
+        p.on_page,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tailscale_link_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
+    label: &str,
+    value: &str,
+    id: &str,
+    enabled: bool,
+) -> bool {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("tailscale-link", id)),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    if enabled {
+        row_press(ui, p, rect, index, rows, &response);
+    }
+    let label_font = egui::FontId::proportional(13.0);
+    let label_width = text_width(ui, label, label_font.clone());
+    ui.painter().text(
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        label_font,
+        p.on_page_variant,
+    );
+    let right_pad = if enabled { 36.0 } else { 16.0 };
+    let value_left = rect.left() + 16.0 + label_width + 12.0;
+    let max_width = (rect.right() - right_pad - value_left).max(60.0);
+    let (value, font) = fit_text(ui, value, 13.0, 10.0, max_width);
+    ui.painter().text(
+        egui::pos2(rect.right() - right_pad, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        value,
+        font,
+        if enabled {
+            p.on_page
+        } else {
+            p.on_page_variant
+        },
+    );
+    if enabled {
+        draw_chevron(
+            ui.painter(),
+            egui::pos2(rect.right() - 18.0, rect.center().y),
+            p.on_page_variant,
+        );
+    }
+    response.clicked()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tailscale_exit_page(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    tag: &str,
+    endpoint: Option<&TailscaleEndpoint>,
+    core_running: bool,
+    busy: bool,
+    enabled: bool,
+    action: &mut Option<UiAction>,
+) {
+    if !core_running {
+        tailscale_empty(
+            ui,
+            p,
+            "核心未运行",
+            "启动核心后才能切换 Tailscale 出口节点。",
+        );
+        return;
+    }
+    let Some(endpoint) = endpoint else {
+        tailscale_empty(
+            ui,
+            p,
+            "端点已移除",
+            "当前配置里已经没有这个 Tailscale 端点。",
+        );
+        return;
+    };
+    tailscale_note(ui, p, &format!("端点 · {}", display_tag(tag)));
+    ui.add_space(6.0);
+    if endpoint.state != "Running" {
+        tailscale_empty(
+            ui,
+            p,
+            "需要先登录",
+            "Tailscale 连接成功后才能选择出口节点。",
+        );
+        return;
+    }
+    let current = endpoint
+        .exit_node
+        .as_ref()
+        .map(|exit| exit.stable_id.clone())
+        .unwrap_or_default();
+    let mut options: Vec<&TailscalePeer> = endpoint.exit_node_options.iter().collect();
+    if let Some(exit) = &endpoint.exit_node
+        && !exit.stable_id.is_empty()
+        && !options
+            .iter()
+            .any(|option| option.stable_id == exit.stable_id)
+    {
+        options.insert(0, exit);
+    }
+    if options.is_empty() && current.is_empty() {
+        tailscale_empty(
+            ui,
+            p,
+            "没有可用的出口节点",
+            "对端设备需要在 Tailscale 管理台开启 exit node。",
+        );
+        return;
+    }
+    let rows = options.len() + 1;
+    let group = list_surface(ui, p, rows, 64.0);
+    let clear = list_row_rect(group, 0, 64.0);
+    if tailscale_exit_option(
+        ui,
+        p,
+        clear,
+        0,
+        rows,
+        "clear",
+        "不使用出口节点",
+        "流量直接出网",
+        current.is_empty(),
+        true,
+        enabled && !busy,
+    ) {
+        *action = Some(UiAction::SetTailscaleExit {
+            endpoint: endpoint.tag.clone(),
+            stable_id: String::new(),
+        });
+    }
+    for (index, option) in options.iter().enumerate() {
+        let row = index + 1;
+        row_divider(ui, p, group, row, 64.0);
+        let rect = list_row_rect(group, row, 64.0);
+        let title = if !option.hostname.is_empty() {
+            option.hostname.as_str()
+        } else if !option.dns_name.is_empty() {
+            option.dns_name.as_str()
+        } else {
+            option.stable_id.as_str()
+        };
+        let mut subtitle = option.dns_name.clone();
+        if subtitle.is_empty() {
+            subtitle = option.ips.join(", ");
+        }
+        if !option.online {
+            if !subtitle.is_empty() {
+                subtitle.push_str(" · ");
+            }
+            subtitle.push_str("离线");
+        }
+        let selected = option.stable_id == current;
+        let id = if option.stable_id.is_empty() {
+            option.dns_name.as_str()
+        } else {
+            option.stable_id.as_str()
+        };
+        if tailscale_exit_option(
+            ui,
+            p,
+            rect,
+            row,
+            rows,
+            id,
+            title,
+            &subtitle,
+            selected,
+            option.online || selected,
+            enabled && !busy,
+        ) {
+            *action = Some(UiAction::SetTailscaleExit {
+                endpoint: endpoint.tag.clone(),
+                stable_id: option.stable_id.clone(),
+            });
+        }
+    }
+    ui.add_space(10.0);
+    tailscale_note(
+        ui,
+        p,
+        "出口节点只在本次运行生效，重启核心后回到配置里的默认值。",
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tailscale_exit_option(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    index: usize,
+    rows: usize,
+    id: &str,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    online: bool,
+    enabled: bool,
+) -> bool {
+    let clickable = enabled && online && !selected;
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("tailscale-exit-option", id)),
+        if clickable {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    if clickable {
+        row_press(ui, p, rect, index, rows, &response);
+    }
+    let right_width = 64.0;
+    let max_width = (rect.width() - 32.0 - right_width).max(80.0);
+    let title_color = if online && enabled {
+        p.on_page
+    } else {
+        p.on_page_variant
+    };
+    let (title, title_font) = fit_text(ui, title, 15.0, 12.0, max_width);
+    text_semibold(
+        ui.painter(),
+        egui::pos2(rect.left() + 16.0, rect.center().y - 10.0),
+        &title,
+        title_font,
+        title_color,
+        egui::Align2::LEFT_CENTER,
+    );
+    let (subtitle, subtitle_font) = fit_text(ui, subtitle, 11.5, 9.5, max_width);
+    ui.painter().text(
+        egui::pos2(rect.left() + 16.0, rect.center().y + 11.0),
+        egui::Align2::LEFT_CENTER,
+        subtitle,
+        subtitle_font,
+        p.on_page_variant,
+    );
+    let right = rect.right() - 16.0;
+    if selected {
+        let pill = egui::Rect::from_min_size(
+            egui::pos2(right - 48.0, rect.center().y - 12.0),
+            egui::vec2(48.0, 24.0),
+        );
+        ui.painter()
+            .rect_filled(pill, egui::CornerRadius::same(12), p.ok_container);
+        ui.painter().text(
+            pill.center(),
+            egui::Align2::CENTER_CENTER,
+            "当前",
+            egui::FontId::proportional(11.0),
+            p.on_ok_container,
+        );
+    } else {
+        ui.painter().circle_stroke(
+            egui::pos2(right - 8.0, rect.center().y),
+            8.0,
+            egui::Stroke::new(1.5, p.outline),
+        );
+    }
+    response.clicked()
+}
+
+fn draw_tailscale_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let radius = rect.width() * 0.32;
+    let top = center + egui::vec2(0.0, -radius);
+    let left = center + egui::vec2(-radius * 0.87, radius * 0.5);
+    let right = center + egui::vec2(radius * 0.87, radius * 0.5);
+    let stroke = egui::Stroke::new(1.4, color);
+    painter.line_segment([top, left], stroke);
+    painter.line_segment([left, right], stroke);
+    painter.line_segment([right, top], stroke);
+    for point in [top, left, right] {
+        painter.circle_filled(point, 2.1, color);
+    }
 }
 
 fn rulesets_page(
@@ -4643,22 +6278,17 @@ fn action_button(
     );
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        pressed || hovered,
+        if pressed { 0.09 } else { 0.2 },
+    );
     let fill = if !enabled {
         p.tone2.gamma_multiply(0.6)
     } else if primary {
-        if pressed {
-            mix(p.primary, p.on_primary, 0.14)
-        } else if hovered {
-            mix(p.primary, p.on_primary, 0.08)
-        } else {
-            p.primary
-        }
-    } else if pressed {
-        mix(p.tone, p.on_page, 0.12)
-    } else if hovered {
-        mix(p.tone, p.on_page, 0.06)
+        mix(p.primary, p.on_primary, 0.14 * t)
     } else {
-        p.tone
+        mix(p.tone, p.on_page, 0.12 * t)
     };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(24), fill);
@@ -5189,24 +6819,32 @@ fn danger_button(
         },
     );
     let pressed = enabled && response.is_pointer_button_down_on();
-    if armed || pressed {
-        let fill = if !enabled {
-            p.tone2.gamma_multiply(0.6)
-        } else if pressed {
-            mix(p.error_container, p.on_error_container, 0.08)
-        } else {
-            p.error_container
-        };
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(24), fill);
-    }
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        pressed,
+        if pressed { 0.09 } else { 0.2 },
+    );
+    // Destructive actions are filled at rest; the first tap turns the tonal
+    // container into a solid error fill for the confirmation state.
+    let (fill, ink) = if armed {
+        (p.error, p.on_error)
+    } else {
+        (p.error_container, p.on_error_container)
+    };
+    let fill = if enabled {
+        mix(fill, ink, 0.08 * t)
+    } else {
+        p.tone2.gamma_multiply(0.6)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(24), fill);
     text_semibold(
         ui.painter(),
         rect.center(),
         label,
         egui::FontId::proportional(14.0),
         if enabled {
-            if armed { p.on_error_container } else { p.error }
+            ink
         } else {
             p.error.gamma_multiply(0.38)
         },
@@ -5277,8 +6915,11 @@ fn nodes_page(
                 let rows = nodes.len();
                 let group_rect = list_surface(ui, p, rows, 64.0);
                 for (index, node) in nodes.iter().enumerate() {
-                    row_divider(ui, p, group_rect, index, 64.0);
                     let row = list_row_rect(group_rect, index, 64.0);
+                    if !ui.is_rect_visible(row) {
+                        continue;
+                    }
+                    row_divider(ui, p, group_rect, index, 64.0);
                     node_row(ui, p, row, node, delays.get(&node.tag).copied(), testing);
                 }
             }
@@ -5342,62 +6983,443 @@ fn group_row(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn group_page(
     ui: &mut egui::Ui,
     p: &Palette,
     group: &Group,
     nodes: &[Node],
+    search_index: &HashMap<String, String>,
     delays: &HashMap<String, Option<u64>>,
+    delay_at: Option<Instant>,
     error: Option<&str>,
     testing: bool,
     enabled: bool,
+    query: &mut String,
+    sort_delay: &mut bool,
+    reset_scroll: &mut bool,
     action: &mut Option<UiAction>,
 ) {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(6.0);
-            if let Some(err) = error {
-                error_banner(ui, p, err);
-                ui.add_space(12.0);
-            }
-            group_header(ui, p, group);
-            ui.add_space(8.0);
-            if group.all.is_empty() {
-                group_empty(ui, p);
-                ui.add_space(14.0);
-            } else {
-                section_header(ui, p, &format!("成员 · {}", group.all.len()));
-                let rows = group.all.len();
-                let group_rect = list_surface(ui, p, rows, 64.0);
-                for (index, member) in group.all.iter().enumerate() {
-                    let node = nodes.iter().find(|node| &node.tag == member);
-                    let concrete = node.is_some();
-                    let meta = node
-                        .map(|node| format!("{} · {}:{}", node.kind, node.server, node.port))
-                        .unwrap_or_else(|| "代理组".to_owned());
-                    row_divider(ui, p, group_rect, index, 64.0);
-                    let row = list_row_rect(group_rect, index, 64.0);
-                    member_row(
-                        ui,
-                        p,
-                        row,
-                        index,
-                        rows,
-                        group,
-                        member,
-                        &meta,
-                        concrete,
-                        delays.get(member).copied(),
-                        group.now == *member,
-                        testing,
-                        enabled,
-                        action,
-                    );
-                }
-            }
-            ui.add_space(24.0);
+    ui.add_space(6.0);
+    if let Some(err) = error {
+        error_banner(ui, p, err);
+        ui.add_space(12.0);
+    }
+    group_header(ui, p, group, delays.get(&group.now).copied());
+    ui.add_space(8.0);
+    if group.all.is_empty() {
+        group_empty(ui, p);
+        ui.add_space(14.0);
+        return;
+    }
+
+    let by_tag: HashMap<&str, &Node> = nodes.iter().map(|node| (node.tag.as_str(), node)).collect();
+    let dense = group.all.len() > 8;
+    let mut reset = std::mem::take(reset_scroll);
+    if dense {
+        if group_search_field(ui, p, query) {
+            reset = true;
+        }
+        ui.add_space(8.0);
+    }
+    let needle = query.trim().to_lowercase();
+    let mut members: Vec<&String> = group
+        .all
+        .iter()
+        .filter(|member| member_matches(search_index, member, &needle))
+        .collect();
+    let age = delay_at.map(|at| at.elapsed());
+    if group_controls_row(
+        ui,
+        p,
+        &members,
+        delays,
+        age,
+        dense,
+        testing,
+        enabled && !nodes.is_empty(),
+        sort_delay,
+        action,
+    ) {
+        reset = true;
+    }
+    if dense && *sort_delay {
+        members.sort_by_cached_key(|member| match delays.get(member.as_str()) {
+            Some(Some(ms)) => (0u8, *ms),
+            Some(None) => (1u8, 0),
+            None => (2u8, 0),
         });
+        // The active node stays reachable even if its latency is bad.
+        if let Some(pos) = members
+            .iter()
+            .position(|member| member.as_str() == group.now)
+        {
+            let current = members.remove(pos);
+            members.insert(0, current);
+        }
+    }
+    if group.selectable && !testing {
+        let fastest = members
+            .iter()
+            .filter_map(|member| {
+                let node = *by_tag.get(member.as_str())?;
+                match delays.get(node.tag.as_str()) {
+                    Some(Some(ms)) => Some((*ms, node.tag.as_str())),
+                    _ => None,
+                }
+            })
+            .min_by_key(|(ms, _)| *ms);
+        if let Some((ms, tag)) = fastest {
+            let current = group.now.as_str() == tag;
+            let filtered = !needle.is_empty();
+            let label = match (current, filtered) {
+                (true, true) => format!("筛选内已是最快 · {ms} ms"),
+                (true, false) => format!("当前已是最快 · {ms} ms"),
+                (false, true) => format!("筛选内最快 · {ms} ms"),
+                (false, false) => format!("选择最快 · {ms} ms"),
+            };
+            if full_button(ui, p, &label, false, enabled && !current, "group-fastest").clicked() {
+                *action = Some(UiAction::SelectNode {
+                    group: group.tag.clone(),
+                    tag: tag.to_owned(),
+                });
+            }
+            ui.add_space(10.0);
+        }
+    }
+    let title = if dense {
+        format!("成员 · {}/{}", members.len(), group.all.len())
+    } else {
+        format!("成员 · {}", group.all.len())
+    };
+    section_header(ui, p, &title);
+    if members.is_empty() {
+        group_filter_empty(ui, p);
+        ui.add_space(14.0);
+        return;
+    }
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt(("group-members", group.tag.as_str()))
+        .auto_shrink([false, false]);
+    if reset {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll.show(ui, |ui| {
+        let rows = members.len();
+        let group_rect = list_surface(ui, p, rows, 64.0);
+        for (index, member) in members.iter().enumerate() {
+            let row = list_row_rect(group_rect, index, 64.0);
+            if !ui.is_rect_visible(row) {
+                continue;
+            }
+            let node = by_tag.get(member.as_str()).copied();
+            let concrete = node.is_some();
+            let meta = node
+                .map(|node| format!("{} · {}:{}", node.kind, node.server, node.port))
+                .unwrap_or_else(|| "代理组".to_owned());
+            row_divider(ui, p, group_rect, index, 64.0);
+            member_row(
+                ui,
+                p,
+                row,
+                index,
+                rows,
+                group,
+                member,
+                &meta,
+                concrete,
+                delays.get(member.as_str()).copied(),
+                group.now == **member,
+                testing,
+                enabled,
+                action,
+            );
+        }
+        ui.add_space(24.0);
+    });
+}
+
+fn node_search_index(nodes: &[Node], groups: &[Group]) -> HashMap<String, String> {
+    let mut index = HashMap::new();
+    for node in nodes {
+        index.insert(
+            node.tag.clone(),
+            format!(
+                "{} {} {} {}",
+                display_tag(&node.tag).to_lowercase(),
+                node.kind.to_lowercase(),
+                node.server.to_lowercase(),
+                node.port
+            ),
+        );
+    }
+    for group in groups {
+        for member in &group.all {
+            index
+                .entry(member.clone())
+                .or_insert_with(|| display_tag(member).to_lowercase());
+        }
+    }
+    index
+}
+
+fn member_matches(index: &HashMap<String, String>, member: &str, needle: &str) -> bool {
+    needle.is_empty() || index.get(member).is_some_and(|key| key.contains(needle))
+}
+
+fn group_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) -> bool {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(14), p.tone2);
+    let clear_width = if query.is_empty() { 0.0 } else { 48.0 };
+    let text_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 14.0, rect.top()),
+        egui::pos2(rect.right() - clear_width - 4.0, rect.bottom()),
+    );
+    let response = ui.put(
+        text_rect,
+        egui::TextEdit::singleline(query)
+            .id(egui::Id::unique("sb4a-group-search"))
+            .font(egui::FontId::proportional(14.0))
+            .text_color(p.on_page)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 14)))
+            .align(egui::Align2::LEFT_CENTER)
+            .desired_width(text_rect.width()),
+    );
+    let mut changed = response.changed();
+    if query.is_empty() && !response.has_focus() {
+        ui.painter().text(
+            egui::pos2(text_rect.left(), rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "搜索节点名、服务器或类型",
+            egui::FontId::proportional(14.0),
+            p.on_page_variant,
+        );
+    }
+    if !query.is_empty() {
+        let clear = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 24.0, rect.center().y),
+            egui::vec2(48.0, 48.0),
+        );
+        let response = ui.interact(
+            clear,
+            ui.scope_id().with("group-search-clear"),
+            egui::Sense::click(),
+        );
+        let t = ui.ctx().animate_bool_with_time(
+            response.id.with("press"),
+            response.is_pointer_button_down_on(),
+            0.09,
+        );
+        if t > 0.0 {
+            ui.painter()
+                .circle_filled(clear.center(), 20.0, mix(p.tone2, p.on_page, 0.10 * t));
+        }
+        draw_close(ui.painter(), clear.center(), 6.0, p.on_page_variant);
+        if response.clicked() {
+            query.clear();
+            changed = true;
+        }
+    }
+    changed
+}
+
+#[allow(clippy::too_many_arguments)]
+fn group_controls_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    members: &[&String],
+    delays: &HashMap<String, Option<u64>>,
+    age: Option<Duration>,
+    dense: bool,
+    testing: bool,
+    enabled: bool,
+    sort_delay: &mut bool,
+    action: &mut Option<UiAction>,
+) -> bool {
+    let (row, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+    let measured = members
+        .iter()
+        .filter(|member| delays.contains_key(member.as_str()))
+        .count();
+    let timeouts = members
+        .iter()
+        .filter(|member| matches!(delays.get(member.as_str()), Some(None)))
+        .count();
+    let note = if testing {
+        "正在测速…".to_owned()
+    } else {
+        let mut note = format!("已测 {measured}/{}", members.len());
+        if timeouts > 0 {
+            note.push_str(&format!(" · 超时 {timeouts}"));
+        }
+        if let Some(age) = age {
+            if age.as_secs() < 60 {
+                note.push_str(" · 刚刚");
+            } else {
+                note.push_str(&format!(" · {} 分前", age.as_secs() / 60));
+            }
+        }
+        note
+    };
+    let chip_gap = 8.0;
+    let sort_width = if dense { 84.0 } else { 0.0 };
+    let test_width = 72.0;
+    let sort_rect = egui::Rect::from_min_size(
+        egui::pos2(row.right() - sort_width, row.top()),
+        egui::vec2(sort_width, 48.0),
+    );
+    let test_rect = egui::Rect::from_min_size(
+        egui::pos2(sort_rect.left() - chip_gap - test_width, row.top()),
+        egui::vec2(test_width, 48.0),
+    );
+    let note_right = test_rect.left() - chip_gap;
+    let (note, font) = fit_text(
+        ui,
+        &note,
+        12.0,
+        10.0,
+        (note_right - row.left() - 4.0).max(48.0),
+    );
+    ui.painter().text(
+        egui::pos2(row.left() + 2.0, row.center().y),
+        egui::Align2::LEFT_CENTER,
+        note,
+        font,
+        p.on_page_variant,
+    );
+
+    let mut sort_changed = false;
+    if dense {
+        let active = *sort_delay && measured > 0;
+        let response = chip_button(
+            ui,
+            p,
+            sort_rect,
+            "按延迟",
+            active,
+            enabled && measured > 0,
+            "group-sort-delay",
+        );
+        if active {
+            draw_down_arrow(
+                ui.painter(),
+                egui::pos2(sort_rect.right() - 17.0, sort_rect.center().y),
+                p.on_page,
+            );
+        }
+        if response.clicked() {
+            *sort_delay = !*sort_delay;
+            ui.ctx().memory_mut(|mem| mem.stop_text_input());
+            sort_changed = true;
+        }
+    }
+    if testing {
+        chip_button(ui, p, test_rect, "测速中…", false, false, "group-test");
+    } else {
+        let label = if measured == 0 {
+            "测速全部"
+        } else {
+            "重测"
+        };
+        if chip_button(ui, p, test_rect, label, false, enabled, "group-test").clicked() {
+            *action = Some(UiAction::TestNodes);
+        }
+    }
+    sort_changed
+}
+
+fn chip_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    rect: egui::Rect,
+    label: &str,
+    active: bool,
+    enabled: bool,
+    id: &str,
+) -> egui::Response {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(id),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("press"), pressed, 0.09);
+    let base = if !enabled {
+        p.tone2.gamma_multiply(0.6)
+    } else if active {
+        p.tone
+    } else {
+        p.tone2
+    };
+    let fill = if enabled {
+        mix(base, p.on_page, 0.10 * t)
+    } else {
+        base
+    };
+    let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 32.0));
+    ui.painter()
+        .rect_filled(pill, egui::CornerRadius::same(16), fill);
+    let ink = if !enabled {
+        p.on_page_variant.gamma_multiply(0.38)
+    } else if active {
+        p.on_page
+    } else {
+        p.on_page_variant
+    };
+    ui.painter().text(
+        pill.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        ink,
+    );
+    response
+}
+
+fn draw_down_arrow(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.5, color);
+    let tip = egui::pos2(center.x, center.y + 4.0);
+    painter.line_segment([egui::pos2(center.x, center.y - 4.0), tip], stroke);
+    painter.line_segment([egui::pos2(center.x - 3.5, center.y + 0.5), tip], stroke);
+    painter.line_segment([egui::pos2(center.x + 3.5, center.y + 0.5), tip], stroke);
+}
+
+fn draw_close(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.6, color);
+    painter.line_segment(
+        [
+            center + egui::vec2(-radius, -radius),
+            center + egui::vec2(radius, radius),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(-radius, radius),
+            center + egui::vec2(radius, -radius),
+        ],
+        stroke,
+    );
+}
+
+fn group_filter_empty(ui: &mut egui::Ui, p: &Palette) {
+    let rect = list_surface(ui, p, 1, 88.0);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "没有匹配的节点",
+        egui::FontId::proportional(14.0),
+        p.on_page_variant,
+    );
 }
 
 fn group_empty(ui: &mut egui::Ui, p: &Palette) {
@@ -5419,7 +7441,7 @@ fn group_empty(ui: &mut egui::Ui, p: &Palette) {
     );
 }
 
-fn group_header(ui: &mut egui::Ui, p: &Palette, group: &Group) {
+fn group_header(ui: &mut egui::Ui, p: &Palette, group: &Group, current_delay: Option<Option<u64>>) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.0), egui::Sense::hover());
     let max_width = rect.width();
@@ -5432,15 +7454,25 @@ fn group_header(ui: &mut egui::Ui, p: &Palette, group: &Group) {
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
+    let mut subtitle = if group.selectable {
+        "手动选择".to_owned()
+    } else {
+        "自动选择，只读".to_owned()
+    };
+    if !group.now.is_empty() {
+        subtitle.push_str(&format!(" · 当前：{}", display_tag(&group.now)));
+    }
+    match current_delay {
+        Some(Some(ms)) => subtitle.push_str(&format!(" · {ms} ms")),
+        Some(None) => subtitle.push_str(" · 超时"),
+        None => {}
+    }
+    let (subtitle, sub_font) = fit_text(ui, &subtitle, 13.0, 10.0, max_width);
     ui.painter().text(
         egui::pos2(rect.left(), rect.top() + 58.0),
         egui::Align2::LEFT_CENTER,
-        if group.selectable {
-            "手动选择"
-        } else {
-            "自动选择，只读"
-        },
-        egui::FontId::proportional(13.0),
+        subtitle,
+        sub_font,
         p.on_page_variant,
     );
 }
@@ -5496,9 +7528,17 @@ fn member_row(
         p.on_page_variant,
     );
     let right = rect.right() - 16.0;
+    let (delay, color) = delay_label(p, delay, testing);
     if current {
+        ui.painter().text(
+            egui::pos2(right, rect.center().y - 9.0),
+            egui::Align2::RIGHT_CENTER,
+            &delay,
+            font_for(&delay, 14.0),
+            color,
+        );
         let pill = egui::Rect::from_min_size(
-            egui::pos2(right - 52.0, rect.center().y - 12.0),
+            egui::pos2(right - 52.0, rect.center().y + 1.0),
             egui::vec2(52.0, 24.0),
         );
         ui.painter()
@@ -5513,21 +7553,6 @@ fn member_row(
     } else {
         let two_lines = group.selectable && clickable;
         if concrete {
-            let (label, color) = match delay {
-                Some(Some(ms)) => (
-                    format!("{ms} ms"),
-                    if ms < 300 {
-                        p.primary
-                    } else if ms < 1000 {
-                        p.warn
-                    } else {
-                        p.error
-                    },
-                ),
-                Some(None) => ("超时".to_owned(), p.error),
-                None if testing => ("测速中…".to_owned(), p.on_page_variant),
-                None => ("—".to_owned(), p.on_page_variant),
-            };
             ui.painter().text(
                 egui::pos2(
                     right,
@@ -5538,8 +7563,8 @@ fn member_row(
                     },
                 ),
                 egui::Align2::RIGHT_CENTER,
-                &label,
-                font_for(&label, 14.0),
+                &delay,
+                font_for(&delay, 14.0),
                 color,
             );
         }
@@ -5558,6 +7583,24 @@ fn member_row(
             group: group.tag.clone(),
             tag: member.to_owned(),
         });
+    }
+}
+
+fn delay_label(p: &Palette, delay: Option<Option<u64>>, testing: bool) -> (String, egui::Color32) {
+    match delay {
+        Some(Some(ms)) => (
+            format!("{ms} ms"),
+            if ms < 300 {
+                p.primary
+            } else if ms < 1000 {
+                p.warn
+            } else {
+                p.error
+            },
+        ),
+        Some(None) => ("超时".to_owned(), p.error),
+        None if testing => ("测速中…".to_owned(), p.on_page_variant),
+        None => ("—".to_owned(), p.on_page_variant),
     }
 }
 
@@ -5634,21 +7677,7 @@ fn node_row(
         meta_font,
         p.on_page_variant,
     );
-    let (label, color) = match delay {
-        Some(Some(ms)) => (
-            format!("{ms} ms"),
-            if ms < 300 {
-                p.primary
-            } else if ms < 1000 {
-                p.warn
-            } else {
-                p.error
-            },
-        ),
-        Some(None) => ("超时".to_owned(), p.error),
-        None if testing => ("测速中…".to_owned(), p.on_page_variant),
-        None => ("—".to_owned(), p.on_page_variant),
-    };
+    let (label, color) = delay_label(p, delay, testing);
     ui.painter().text(
         egui::pos2(rect.right() - 16.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -5847,6 +7876,20 @@ fn manage_segments(
         ManageSection::Nodes,
     ];
     let cell_width = inner.width() / tabs.len() as f32;
+    let target = match selected {
+        ManageSection::Profiles => 0.0,
+        ManageSection::Subscriptions => 1.0,
+        ManageSection::Nodes => 2.0,
+    };
+    let indicator =
+        ui.ctx()
+            .animate_value_with_time(egui::Id::unique("sb4a-segment-indicator"), target, 0.22);
+    let fill = egui::Rect::from_min_size(
+        egui::pos2(inner.left() + indicator * cell_width, inner.top()),
+        egui::vec2(cell_width, inner.height()),
+    );
+    ui.painter()
+        .rect_filled(fill, egui::CornerRadius::same(20), p.ok_container);
     for (index, item) in tabs.into_iter().enumerate() {
         let cell = egui::Rect::from_min_size(
             egui::pos2(inner.left() + index as f32 * cell_width, inner.top()),
@@ -5865,9 +7908,18 @@ fn manage_segments(
             },
         );
         let on = item == selected;
-        if on {
-            ui.painter()
-                .rect_filled(cell, egui::CornerRadius::same(20), p.ok_container);
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let t = ui.ctx().animate_bool_with_time(
+            response.id.with("press"),
+            pressed,
+            if pressed { 0.09 } else { 0.2 },
+        );
+        if t > 0.0 {
+            ui.painter().rect_filled(
+                cell,
+                egui::CornerRadius::same(20),
+                with_alpha(p.on_page, (20.0 * t) as u8),
+            );
         }
         let color = if !enabled {
             p.on_page_variant.gamma_multiply(0.38)
@@ -5912,6 +7964,23 @@ fn navigation_bar(
     );
     let tabs = [Tab::Dashboard, Tab::Profiles, Tab::Settings];
     let cell_width = content.width() / tabs.len() as f32;
+    let target = match tab {
+        Tab::Dashboard => 0.0,
+        Tab::Profiles => 1.0,
+        Tab::Settings => 2.0,
+    };
+    let indicator =
+        ui.ctx()
+            .animate_value_with_time(egui::Id::unique("sb4a-nav-indicator"), target, 0.25);
+    let pill = egui::Rect::from_center_size(
+        egui::pos2(
+            content.left() + (indicator + 0.5) * cell_width,
+            bar.top() + 24.0,
+        ),
+        egui::vec2(64.0, 32.0),
+    );
+    ui.painter()
+        .rect_filled(pill, egui::CornerRadius::same(16), p.ok_container);
     for (index, item) in tabs.into_iter().enumerate() {
         let cell = egui::Rect::from_min_size(
             egui::pos2(content.left() + index as f32 * cell_width, content.top()),
@@ -5924,11 +7993,17 @@ fn navigation_bar(
         );
         let selected = item == tab;
         let icon_center = egui::pos2(cell.center().x, bar.top() + 24.0);
-        if selected {
+        let pressed = response.is_pointer_button_down_on();
+        let t = ui.ctx().animate_bool_with_time(
+            response.id.with("press"),
+            pressed,
+            if pressed { 0.09 } else { 0.2 },
+        );
+        if t > 0.0 {
             ui.painter().rect_filled(
                 egui::Rect::from_center_size(icon_center, egui::vec2(64.0, 32.0)),
                 egui::CornerRadius::same(16),
-                p.ok_container,
+                with_alpha(p.on_page, (18.0 * t) as u8),
             );
         }
         let color = if selected {
@@ -6322,6 +8397,63 @@ struct Envelope {
     state: Option<State>,
 }
 
+#[derive(Clone)]
+struct TailscaleConfirm {
+    tag: String,
+    state: String,
+    auth_url: String,
+}
+
+#[derive(Clone, Deserialize, Default)]
+struct TailscaleStatus {
+    #[serde(default)]
+    endpoints: Vec<TailscaleEndpoint>,
+}
+
+#[derive(Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TailscaleEndpoint {
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    auth_url: String,
+    #[serde(default)]
+    network: String,
+    #[serde(default)]
+    magic_dns: String,
+    #[serde(default, rename = "self")]
+    me: Option<TailscalePeer>,
+    #[serde(default)]
+    exit_node: Option<TailscalePeer>,
+    #[serde(default)]
+    exit_node_options: Vec<TailscalePeer>,
+    #[serde(default)]
+    key_auth: bool,
+    #[serde(default)]
+    accept_routes: bool,
+    #[serde(default)]
+    hostname: String,
+    #[serde(default)]
+    peer_count: u32,
+}
+
+#[derive(Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TailscalePeer {
+    #[serde(default)]
+    stable_id: String,
+    #[serde(default)]
+    hostname: String,
+    #[serde(default)]
+    dns_name: String,
+    #[serde(default)]
+    ips: Vec<String>,
+    #[serde(default)]
+    online: bool,
+}
+
 #[derive(Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct State {
@@ -6353,12 +8485,20 @@ struct Stats {
     rx: u64,
 }
 
-fn parse_status(stdout: &str) -> Result<(Envelope, bool, Option<bool>, Option<CoreMem>), String> {
+struct StatusExtras {
+    autostart: bool,
+    night: Option<bool>,
+    core_mem: Option<CoreMem>,
+    tailscale: Option<TailscaleStatus>,
+}
+
+fn parse_status(stdout: &str) -> Result<(Envelope, StatusExtras), String> {
     let (status_part, rest) = stdout
         .split_once("__SB4A_AUTOSTART__")
         .unwrap_or((stdout, ""));
     let (autostart_part, rest) = rest.split_once("__SB4A_CORE_MEM__").unwrap_or((rest, ""));
-    let (mem_part, night_part) = rest.split_once("__SB4A_NIGHT__").unwrap_or((rest, ""));
+    let (mem_part, rest) = rest.split_once("__SB4A_NIGHT__").unwrap_or((rest, ""));
+    let (night_part, tailscale_part) = rest.split_once("__SB4A_TAILSCALE__").unwrap_or((rest, ""));
     let status_part = status_part.trim();
     let json_start = status_part
         .find('{')
@@ -6393,7 +8533,16 @@ fn parse_status(stdout: &str) -> Result<(Envelope, bool, Option<bool>, Option<Co
             "no" => Some(false),
             _ => None,
         });
-    Ok((envelope, autostart, night, core_mem))
+    let tailscale = serde_json::from_str::<TailscaleStatus>(tailscale_part.trim()).ok();
+    Ok((
+        envelope,
+        StatusExtras {
+            autostart,
+            night,
+            core_mem,
+            tailscale,
+        },
+    ))
 }
 
 fn parse_profiles(stdout: &str) -> Result<Vec<Profile>, String> {
@@ -6480,6 +8629,10 @@ fn known_error_text(message: &str) -> Option<&'static str> {
         "share_disabled" => "热点共享未开启",
         "share_not_running" => "核心未运行，无法重新应用共享",
         "dns_routing_failed" => "系统 DNS 接管失败，域名解析可能被投毒",
+        "tailscale_not_found" => "当前配置没有这个 Tailscale 端点",
+        "tailscale_not_running" => "核心未运行，无法操作 Tailscale",
+        "tailscale_action_failed" => "Tailscale 操作失败",
+        "tailscale_timeout" => "Tailscale 没有响应",
         "module_operation_failed" => "模块操作失败",
         _ => return None,
     })
@@ -6650,6 +8803,20 @@ fn select_error_text(message: &str) -> String {
         "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
         "module_busy" => "模块正忙，请稍后再试".to_owned(),
         _ => unknown_error_text(message, "切换失败"),
+    }
+}
+
+fn tailscale_error_text(message: &str) -> String {
+    match message {
+        "tailscale_not_running" => "核心未运行，无法操作 Tailscale".to_owned(),
+        "tailscale_not_found" => "当前配置没有这个 Tailscale 端点".to_owned(),
+        "tailscale_timeout" => "Tailscale 没有响应，请稍后重试".to_owned(),
+        "tailscale_hostname_invalid" => "设备名称只能用英文、数字和连字符，1–63 个字符".to_owned(),
+        "tailscale_action_failed" => "Tailscale 操作失败，请查看日志".to_owned(),
+        "config_missing" => "还没有配置".to_owned(),
+        "root_required" => "需要 root 权限：请在 APatch 中允许本应用".to_owned(),
+        "module_busy" => "模块正忙，请稍后再试".to_owned(),
+        _ => unknown_error_text(message, "Tailscale 操作失败"),
     }
 }
 

@@ -10,7 +10,7 @@ use crate::process;
 use crate::runtime::Runtime;
 use crate::snapshot::Snapshot;
 use crate::state::{ProcessIdentity, State, Stats};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -265,11 +265,22 @@ impl Supervisor {
             .env("WANBOX_MODULE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::from(core_log));
+            .stderr(Stdio::piped());
         process::parent_death_signal(&mut command);
         let mut child = command.spawn().map_err(|_| error::CORE_START_FAILED)?;
         let identity = process::identity(child.id() as i32)?;
         self.update(|state| state.core = identity.clone());
+
+        // Filter the core's stderr on the way into the log instead of only
+        // when the CLI reads it back: the one-time Tailscale login URL must
+        // not sit in `core.log` (or its rotations) at rest.
+        let mut log = core_log;
+        let stderr = child.stderr.take().ok_or(error::CORE_START_FAILED)?;
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let _ = writeln!(log, "{}", redact_auth_url(&line));
+            }
+        });
 
         let stdout = child.stdout.take().ok_or(error::CORE_START_FAILED)?;
         let stats_state = Arc::clone(&self.state);
@@ -316,6 +327,7 @@ impl Supervisor {
                 process::terminate(&identity).ok();
                 let _ = child.wait();
                 let _ = reader.join();
+                remove_tailscale_runtime(&self.runtime);
                 return Ok(());
             }
             if self.runtime.path(&["runtime", "ready"]).exists() {
@@ -346,6 +358,7 @@ impl Supervisor {
                     state.core = ProcessIdentity::default();
                     state.stats = None;
                 });
+                remove_tailscale_runtime(&self.runtime);
                 return match status {
                     // Asked to stop: not a failure.
                     None => Ok(()),
@@ -358,6 +371,7 @@ impl Supervisor {
                 process::terminate(&identity).ok();
                 let _ = child.wait();
                 let _ = reader.join();
+                remove_tailscale_runtime(&self.runtime);
                 return Err(error::STARTUP_TIMEOUT);
             }
             std::thread::sleep(READY_POLL);
@@ -368,6 +382,7 @@ impl Supervisor {
     pub fn stop(runtime: &Runtime) -> Result<(), Code> {
         let state = runtime.status();
         if !process::same_process(&state.supervisor) && !process::same_process(&state.core) {
+            remove_tailscale_runtime(runtime);
             crate::share::routing_remove(runtime);
             crate::dns::routing_remove();
             return Ok(());
@@ -384,6 +399,7 @@ impl Supervisor {
         while Instant::now() < deadline {
             if !process::same_process(&state.supervisor) && !process::same_process(&state.core) {
                 let _ = std::fs::remove_file(runtime.path(&["runtime", "ready"]));
+                remove_tailscale_runtime(runtime);
                 let mut final_state = runtime.read_state();
                 final_state.schema_version = crate::state::PROTOCOL_VERSION;
                 final_state.phase = "stopped".into();
@@ -402,6 +418,57 @@ impl Supervisor {
             std::thread::sleep(Duration::from_millis(100));
         }
         Err(error::CLEANUP_TIMEOUT)
+    }
+}
+
+/// sing-box logs the one-time Tailscale login URL on stderr; that URL is a
+/// credential. Keep the explanatory line, drop the URL token, both on the way
+/// into `core.log` and when the CLI reads it back.
+pub fn redact_auth_url(line: &str) -> String {
+    const MARKERS: [&str; 2] = ["Waiting for authentication: ", "AuthURL is "];
+    for marker in MARKERS {
+        let Some(position) = line.find(marker) else {
+            continue;
+        };
+        let start = position + marker.len();
+        let rest = &line[start..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = &rest[..end];
+        if !(token.starts_with("https://") || token.starts_with("http://")) {
+            continue;
+        }
+        let mut out = String::with_capacity(line.len());
+        out.push_str(&line[..start]);
+        out.push_str("[redacted]");
+        out.push_str(&rest[end..]);
+        return out;
+    }
+    line.to_owned()
+}
+
+/// The status file contains rootbox's one-time Tailscale login URL. rootbox
+/// removes it on a normal exit; this is the backstop for a killed core and
+/// for temp files left by a crashed status write.
+fn remove_tailscale_runtime(runtime: &Runtime) {
+    let dir = runtime.path(&["runtime"]);
+    for name in [
+        "tailscale.json",
+        "tailscale.cmd",
+        "tailscale.cmd.processing",
+        "tailscale.result",
+    ] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tailscale-")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 }
 
@@ -451,4 +518,36 @@ pub fn generation_dir(runtime: &Runtime, revision: &str) -> PathBuf {
 
 pub fn cleanup_wait() -> Duration {
     CLEANUP_TIMEOUT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tailscale_runtime_files_are_removed() {
+        let base = std::env::temp_dir().join(format!("sb4a-supervisor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let runtime = Runtime::new(base.join("data"), base.join("module"));
+        runtime.init().unwrap();
+        let dir = runtime.path(&["runtime"]);
+        for name in [
+            "tailscale.json",
+            "tailscale.cmd",
+            "tailscale.cmd.processing",
+            "tailscale.result",
+            ".tailscale-1",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("core.log"), b"keep").unwrap();
+        remove_tailscale_runtime(&runtime);
+        assert!(!dir.join("tailscale.json").exists());
+        assert!(!dir.join("tailscale.cmd").exists());
+        assert!(!dir.join("tailscale.cmd.processing").exists());
+        assert!(!dir.join("tailscale.result").exists());
+        assert!(!dir.join(".tailscale-1").exists());
+        assert!(dir.join("core.log").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

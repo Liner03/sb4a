@@ -24,9 +24,9 @@ JSON it prints. The module and the CLI stay the source of truth.
   URLs and names never have to survive shell quoting. Tapping a source opens
   订阅详情 with its template and host (the path and token are not displayed),
   node count, traffic / expiry from `Subscription-Userinfo`, and buttons to
-  update, switch to the generated profile, or delete (two taps; the first tap
-  turns the text into a filled error-coloured confirmation). Format detection,
-  conversion and template rendering stay in the CLI.
+  update, switch to the generated profile, or delete (an error-container filled
+  button; two taps, the first turns it solid error for the confirmation). Format
+  detection, conversion and template rendering stay in the CLI.
 - **配置 / 节点**: the 代理组 · N section header carries 显示全部 / 收起: three
   group rows by default, and the whole list expands in place under the same
   header without the control moving. Below them, the concrete outbounds show
@@ -38,7 +38,18 @@ JSON it prints. The module and the CLI stay the source of truth.
   outbound path. A stopped core shows 核心未运行，无法测速; a config
   with no concrete outbounds shows an empty state. Tapping a group opens its
   member list. Group members that are themselves groups show 代理组 and no fake
-  latency; a selector member shows 选择 and can be chosen.
+  latency; a selector member shows 选择 and can be chosen. The group page keeps
+  its header, search field (over eight members: tag, server or type), control
+  row and 选择最快 button fixed while the member list scrolls. The control row
+  shows 已测 M/N with 超时 count and freshness, a 测速全部 / 重测 chip, and — for
+  groups over eight members — a 按延迟 chip that sorts measured members
+  fastest-first (timeouts then unmeasured) and pins the current member on top;
+  the chip stays disabled until a result exists. 选择最快 picks the fastest
+  member among the current filter and says 筛选内 when a filter is active.
+  Filtering, sorting or entering a group resets the list to the top; test and
+  select taps dismiss the keyboard. The current row shows its delay above the
+  当前 pill. Only visible rows are painted, so large subscriptions stay
+  scrollable.
 - **代理组** page: the group header plus a grouped list of members, with a 当前
   pill on the selected one. Tapping a member of a selector runs
   `sb4a node select` (JSON over stdin); the CLI switches the running core and
@@ -46,15 +57,38 @@ JSON it prints. The module and the CLI stay the source of truth.
   are read-only. Group tags from subscriptions often carry emoji; the bundled
   fonts have no outline emoji, so emoji are stripped for display while the
   original tag is still sent to the CLI.
-- **设置** has three sections. 连接 holds the autostart switch, the 热点共享
+- **设置** has four sections. 连接 holds the autostart switch, the 热点共享
   switch and, when sharing is on and the core is connected, a 重新应用共享规则
-  row. 维护 holds the 规则集 page and the 日志 page. 关于 shows the app version
-  and license. The logs open as a second-level page with a back button and the
-  Android system back action; on a root page the system back action exits the
-  app. The ruleset page lists what the current config references — tag, source
-  and size, with 已缓存 / 远程 / 未缓存 — from `sb4a ruleset status`, and its
-  更新全部规则集 button runs `sb4a ruleset update`; a running core keeps the old
-  files until it restarts, and the success banner says so.
+  row. The Tailscale section's 状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
+  日志 page. 关于 shows the app version and license. The logs open as a
+  second-level page with a back button and the Android system back action; on a
+  root page the system back action exits the app. The ruleset page lists what
+  the current config references — tag, source and size, with 已缓存 / 远程 /
+  未缓存 — from `sb4a ruleset status`, and its 更新全部规则集 button runs
+  `sb4a ruleset update`; a running core keeps the old files until it restarts,
+  and the success banner says so.
+- **Tailscale** is a second-level page fed by the pushed status, not a polling
+  command: rootbox subscribes to the running endpoint and writes
+  `runtime/tailscale.json`, which rides the existing 1 s status stream. The page
+  shows the backend state, tailnet name, MagicDNS name, this device's tailnet
+  addresses, the device name, the current exit node, whether subnet routes are
+  accepted, the visible peer count and the login method. A config without an
+  endpoint shows 为当前配置启用 Tailscale, which runs `sb4a tailscale enable` to
+  append one (named sb4a by default, routing untouched) and restarts a running
+  core; a later `sub update` regenerates a subscription config and drops that
+  endpoint. 设备名称 opens an editor for a 1–63 character DNS label (letters,
+  digits, hyphens); saving runs `sb4a tailscale hostname <endpoint> <name>`,
+  writes a new config revision and restarts a running core while keeping the
+  Tailscale login. When the endpoint needs a login it offers 打开登录链接; the
+  app hands the one-time URL to the browser and never displays or logs it (the
+  core log redacts it to `[redacted]` on write, and the log page redacts again). 出口节点 opens a picker with 不使用出口节点
+  plus every peer that offers exit-node service (offline peers are shown but
+  disabled); choosing one runs `sb4a tailscale exit-node <endpoint>
+  <stable-id>` and clearing runs it with `-`. 退出 Tailscale 登录 is a two-tap
+  filled error-container action that turns solid error for the confirmation and
+  runs `sb4a tailscale logout <endpoint>`. Exit-node
+  and logout apply to the running core only, so a restart returns to the config's
+  `exit_node`; the page says so.
 - The import page reads the clipboard and shows only its size. 导入配置 pipes the
   text to `sb4a config import`; the module validates, applies, registers the
   config as a named profile and restarts a running core without dropping the
@@ -95,9 +129,9 @@ JSON it prints. The module and the CLI stay the source of truth.
   code and address come from `sb4a ip`, which follows the device's route
   (Cloudflare trace), so with the core up it is the proxy exit and with it
   stopped it is the carrier's address. It refreshes on open, after
-  start/stop/restart, after a switch or import, on the app bar refresh and every
-  60 s. The last IP stays visible while a re-check runs; a failure reads 识别失败
-  in the row instead of raising a banner.
+  start/stop/restart, after a switch or import, and every 60 s. The last IP stays
+  visible while a re-check runs; a failure reads 识别失败 in the row instead of
+  raising a banner.
 - Talks to one long-lived `sb4a bridge` process, started through `su` at launch.
   The bridge pushes the full status once per second over NDJSON on
   stdin/stdout, so there is no status polling and no `su` per command. Commands
@@ -106,14 +140,21 @@ JSON it prints. The module and the CLI stay the source of truth.
   lock the UI: a tap preempts the read and runs immediately; the read's late
   answer is discarded by a command generation. Only mutating commands dim the
   page. If the bridge exits, the app reconnects and the status stream resumes.
-  The app bar action is contextual: refresh on 概览 / 设置 / 日志 / 规则集, a plus
-  on 订阅, refresh on 节点, and no action on the 配置 segment, import, group,
+  The app bar action is contextual: refresh on 日志 / 规则集, a plus on 订阅,
+  refresh on 节点, and no action on 概览, 设置, the 配置 segment, import, group,
   subscription detail or add.
 - A latency batch can take a while. Navigation and the visible controls stay
   enabled during it; state-changing taps are queued and run when the batch
-  returns, and a toast says 测速进行中，操作已排队 so nothing is silently
-  dropped. Selecting a node moves the 当前 pill immediately and rolls it back
-  if the CLI rejects the switch.
+  returns, and a toast says 测速进行中，操作已排队 (已排队：<tag> for a node)
+  so nothing is silently dropped. Selecting a node moves the 当前 pill
+  immediately and rolls it back — with a toast — if the CLI rejects the switch.
+- Touch feedback is a state layer (90 ms in, 200 ms out) on rows, buttons, app
+  bar actions and the navigation / segment cells, with Android haptics:
+  context click for navigation and reads, confirm for start / stop / restart,
+  config switch, node select and subscription writes, reject when a mutating
+  command fails. The navigation indicator slides over 250 ms and the segment
+  fill over 220 ms; page changes fade through in 180 ms; the toast rises 8 dp
+  as it fades in. Data figures still step with the 1 s pushed sample.
 - Follows the system light/dark theme and the system status/navigation-bar
   insets. The type scale is the app's own; the Android font scale is not applied
   as a global zoom.

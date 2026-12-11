@@ -7,7 +7,7 @@ use sb4a_core::process;
 use sb4a_core::runtime::Runtime;
 use sb4a_core::snapshot::{self, Snapshot};
 use sb4a_core::state::Response;
-use sb4a_core::supervisor::Supervisor;
+use sb4a_core::supervisor::{redact_auth_url, Supervisor};
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -69,6 +69,7 @@ fn main() {
             true
         }
         [group, action, ..] if group == "node" && action == "select" => true,
+        [command, ..] if command == "tailscale" => true,
         _ => false,
     };
     if raw {
@@ -318,6 +319,7 @@ fn bridge_error(id: u64, code: &str) -> String {
 
 fn status_text(runtime: &Runtime, with_night: bool) -> String {
     let state = runtime.status();
+    let connected = state.phase == "connected";
     let pid = state.core.pid;
     let response = Response::new(state, None);
     let mut text = serde_json::to_string(&response).unwrap_or_default();
@@ -334,6 +336,14 @@ fn status_text(runtime: &Runtime, with_night: bool) -> String {
         if let Some(night) = night_mode() {
             text.push_str(&night);
         }
+    }
+    if connected {
+        // Written by rootbox on every Tailscale state change. The app reads it
+        // from the same one-second status stream instead of polling the CLI.
+        text.push_str("\n__SB4A_TAILSCALE__\n");
+        text.push_str(
+            &tailscale_live_text(runtime).unwrap_or_else(|| "{\"endpoints\":[]}".to_owned()),
+        );
     }
     text
 }
@@ -400,7 +410,11 @@ fn tail_log(runtime: &Runtime, lines: usize) -> String {
         items.remove(0);
     }
     let begin = items.len().saturating_sub(lines);
-    items[begin..].join("\n")
+    items[begin..]
+        .iter()
+        .map(|line| redact_auth_url(line))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 const HELP: &str = "\
@@ -440,6 +454,16 @@ Nodes and rulesets:
   node select <group> <tag> switch a selector member
   delay [tag]               test node latency
   ruleset status | list | update | download
+
+Tailscale:
+  tailscale status          print endpoint state as JSON
+  tailscale enable          add a tailscale endpoint to the current config
+  tailscale hostname <endpoint> <name>
+                            rename this device in Tailscale
+  tailscale exit-node <endpoint> <stable-id|->
+                            use or clear an exit node for this run
+  tailscale logout <endpoint>
+                            sign out and start a new login
 
 Hotspot sharing:
   share status              print enabled / running / port
@@ -491,6 +515,24 @@ sb4a node / delay
   delay [tag]
 
 `delay` needs a running core: it probes through the loopback Clash API.
+";
+
+const HELP_TAILSCALE: &str = "\
+sb4a tailscale
+
+  tailscale status
+  tailscale enable
+  tailscale hostname <endpoint> <name>
+  tailscale exit-node <endpoint> <stable-id|->
+  tailscale logout <endpoint>
+
+`status` prints the live endpoint state, including the login URL when the
+endpoint needs authentication. `enable` appends a tagged Tailscale endpoint
+(named sb4a by default) to the active config and does not change routing.
+`hostname` renames this device: 1–63 ASCII letters, digits or hyphens. It
+applies a new config revision and restarts a running core, keeping the login.
+`exit-node` uses `-` to clear the selection. Exit-node and logout changes apply
+to the running core only.
 ";
 
 const HELP_RULESET: &str = "\
@@ -591,6 +633,7 @@ fn group_help(topic: &str) -> Option<&'static str> {
         "config" => HELP_CONFIG,
         "sub" | "template" => HELP_SUB,
         "node" | "nodes" | "delay" => HELP_NODE,
+        "tailscale" => HELP_TAILSCALE,
         "ruleset" => HELP_RULESET,
         "share" => HELP_SHARE,
         "service" | "status" | "start" | "stop" | "restart" | "reload" | "logs" | "ip"
@@ -639,6 +682,18 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
         [group, action] if group == "node" && action == "select" => select_node_stdin(runtime),
         [group, action, target, tag] if group == "node" && action == "select" => {
             select_node(runtime, target, tag)
+        }
+        [command] if command == "tailscale" => tailscale_status(runtime),
+        [group, action] if group == "tailscale" && action == "status" => tailscale_status(runtime),
+        [group, action] if group == "tailscale" && action == "enable" => tailscale_enable(runtime),
+        [group, action, endpoint, hostname] if group == "tailscale" && action == "hostname" => {
+            tailscale_hostname(runtime, endpoint, hostname)
+        }
+        [group, action, endpoint, stable_id] if group == "tailscale" && action == "exit-node" => {
+            tailscale_exit_node(runtime, endpoint, stable_id)
+        }
+        [group, action, endpoint] if group == "tailscale" && action == "logout" => {
+            tailscale_logout(runtime, endpoint)
         }
         [group, tag] if group == "delay" => test_delays(runtime, Some(tag.as_str())),
         [command] if command == "delay" => test_delays(runtime, None),
@@ -1016,6 +1071,414 @@ fn list_nodes(runtime: &Runtime) -> Result<(), Code> {
     Ok(())
 }
 
+const TAILSCALE_STATUS_MAX: u64 = 2 << 20;
+const TAILSCALE_RESULT_MAX: u64 = 16 << 10;
+
+fn tailscale_live(runtime: &Runtime) -> Option<serde_json::Value> {
+    let value: serde_json::Value = sb4a_core::atomic::read_json(
+        &runtime.path(&["runtime", "tailscale.json"]),
+        TAILSCALE_STATUS_MAX,
+    )
+    .ok()?;
+    value.get("endpoints")?.as_array()?;
+    Some(value)
+}
+
+fn tailscale_live_text(runtime: &Runtime) -> Option<String> {
+    serde_json::to_string(&tailscale_live(runtime)?).ok()
+}
+
+/// Tailscale endpoints that the current config asks for, in config order.
+fn tailscale_endpoints_from_config(config: &serde_json::Value) -> Vec<serde_json::Value> {
+    let Some(endpoints) = config.get("endpoints").and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for (index, endpoint) in endpoints.iter().enumerate() {
+        if endpoint.get("type").and_then(|value| value.as_str()) != Some("tailscale") {
+            continue;
+        }
+        let tag = endpoint
+            .get("tag")
+            .and_then(|value| value.as_str())
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| index.to_string());
+        if !seen.insert(tag.clone()) {
+            continue;
+        }
+        result.push(serde_json::json!({
+            "tag": tag,
+            "state": "Stopped",
+            "acceptRoutes": endpoint.get("accept_routes").and_then(|value| value.as_bool()).unwrap_or(false),
+            "hostname": endpoint.get("hostname").and_then(|value| value.as_str()).unwrap_or(""),
+        }));
+    }
+    result
+}
+
+/// Merge live rootbox state by tag. Endpoints the config no longer has are
+/// dropped, and endpoints rootbox has not reported yet show Starting/Stopped.
+fn merge_tailscale(
+    config: &serde_json::Value,
+    live: Option<&serde_json::Value>,
+    running: bool,
+) -> Vec<serde_json::Value> {
+    let live: std::collections::HashMap<String, serde_json::Value> = live
+        .and_then(|value| value.get("endpoints"))
+        .and_then(|value| value.as_array())
+        .map(|endpoints| {
+            endpoints
+                .iter()
+                .filter_map(|endpoint| {
+                    endpoint
+                        .get("tag")
+                        .and_then(|value| value.as_str())
+                        .map(|tag| (tag.to_owned(), endpoint.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut merged = Vec::new();
+    for mut configured in tailscale_endpoints_from_config(config) {
+        let Some(tag) = configured
+            .get("tag")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if let Some(live_endpoint) = live.get(&tag) {
+            let mut entry = live_endpoint.clone();
+            if entry.get("state").is_none() {
+                entry["state"] = serde_json::json!(if running { "Starting" } else { "Stopped" });
+            }
+            if entry.get("acceptRoutes").is_none() {
+                entry["acceptRoutes"] = configured["acceptRoutes"].clone();
+            }
+            if entry.get("hostname").is_none() {
+                entry["hostname"] = configured["hostname"].clone();
+            }
+            merged.push(entry);
+        } else {
+            if running {
+                configured["state"] = serde_json::json!("Starting");
+            }
+            merged.push(configured);
+        }
+    }
+    merged
+}
+
+fn tailscale_report(runtime: &Runtime) -> Result<serde_json::Value, Code> {
+    let running = runtime.status().phase == "connected";
+    let live = if running {
+        tailscale_live(runtime)
+    } else {
+        None
+    };
+    let (_, snapshot) = runtime.current()?;
+    let endpoints = snapshot
+        .as_ref()
+        .map(|snapshot| merge_tailscale(&snapshot.config, live.as_ref(), running))
+        .unwrap_or_default();
+    Ok(serde_json::json!({ "running": running, "endpoints": endpoints }))
+}
+
+fn tailscale_status(runtime: &Runtime) -> Result<(), Code> {
+    println!("{}", tailscale_report(runtime)?);
+    Ok(())
+}
+
+fn tailscale_exit_node(runtime: &Runtime, endpoint: &str, stable_id: &str) -> Result<(), Code> {
+    let stable_id = if stable_id == "-" { "" } else { stable_id };
+    tailscale_action(runtime, endpoint, "exit_node", stable_id)
+}
+
+fn tailscale_logout(runtime: &Runtime, endpoint: &str) -> Result<(), Code> {
+    tailscale_action(runtime, endpoint, "logout", "")
+}
+
+/// Add a Tailscale endpoint to the active config so the app has something to
+/// log in to. The endpoint is tagged (tag collisions get a suffix) and route
+/// rules are left untouched: joining the tailnet is opt-in, not a traffic
+/// switch.
+fn tailscale_enable(runtime: &Runtime) -> Result<(), Code> {
+    let (current_revision, current) = runtime.current()?;
+    let mut snapshot = current.ok_or(error::CONFIG_MISSING)?;
+    let Some(tag) = add_tailscale_endpoint(&mut snapshot.config)? else {
+        println!(
+            "{}",
+            serde_json::json!({ "enabled": false, "reason": "already" })
+        );
+        return Ok(());
+    };
+    // Compare-and-swap against the revision we just read, so a config switch
+    // racing this command is not silently overwritten.
+    snapshot.expected_revision = current_revision.clone();
+    let revision = apply(runtime, snapshot)?;
+    // Keep the active profile, and the subscription that generated it, pointing
+    // at the new revision instead of spawning a duplicate.
+    point_registry_at_revision(runtime, &current_revision, &revision)?;
+    println!(
+        "{}",
+        serde_json::json!({ "enabled": true, "tag": tag, "revision": revision })
+    );
+    Ok(())
+}
+
+/// Rename the device inside an existing Tailscale endpoint. The name is a DNS
+/// label; rootbox passes it to the endpoint at startup, so `apply` restarts a
+/// running core. The state directory keeps the login.
+fn tailscale_hostname(runtime: &Runtime, endpoint: &str, name: &str) -> Result<(), Code> {
+    let name = normalize_tailscale_hostname(name)?;
+    let (current_revision, current) = runtime.current()?;
+    let mut snapshot = current.ok_or(error::CONFIG_MISSING)?;
+    if !set_tailscale_hostname(&mut snapshot.config, endpoint, name)? {
+        println!(
+            "{}",
+            serde_json::json!({ "hostname": name, "changed": false })
+        );
+        return Ok(());
+    }
+    snapshot.expected_revision = current_revision.clone();
+    let revision = apply(runtime, snapshot)?;
+    point_registry_at_revision(runtime, &current_revision, &revision)?;
+    println!(
+        "{}",
+        serde_json::json!({ "hostname": name, "changed": true, "revision": revision })
+    );
+    Ok(())
+}
+
+/// The control plane treats this as the machine name, so keep it a DNS label:
+/// 1–63 ASCII letters, digits or hyphens, not on either edge.
+fn normalize_tailscale_hostname(name: &str) -> Result<&str, Code> {
+    let name = name.trim();
+    let valid = !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-');
+    if valid {
+        Ok(name)
+    } else {
+        Err(error::TAILSCALE_HOSTNAME_INVALID)
+    }
+}
+
+fn set_tailscale_hostname(
+    config: &mut serde_json::Value,
+    endpoint: &str,
+    name: &str,
+) -> Result<bool, Code> {
+    let Some(endpoints) = config
+        .get_mut("endpoints")
+        .and_then(|value| value.as_array_mut())
+    else {
+        return Err(error::TAILSCALE_NOT_FOUND);
+    };
+    for (index, item) in endpoints.iter_mut().enumerate() {
+        if item.get("type").and_then(|value| value.as_str()) != Some("tailscale") {
+            continue;
+        }
+        // Untagged endpoints are addressed by their index, like `nodes` does.
+        let tag = item
+            .get("tag")
+            .and_then(|value| value.as_str())
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| index.to_string());
+        if tag != endpoint {
+            continue;
+        }
+        let object = item.as_object_mut().ok_or(error::CONFIG_INVALID)?;
+        if object.get("hostname").and_then(|value| value.as_str()) == Some(name) {
+            return Ok(false);
+        }
+        object.insert(
+            "hostname".to_owned(),
+            serde_json::Value::String(name.to_owned()),
+        );
+        return Ok(true);
+    }
+    Err(error::TAILSCALE_NOT_FOUND)
+}
+
+/// Point the profile and subscription that own `current_revision` at the
+/// revision just staged, so an edit does not spawn a duplicate entry.
+fn point_registry_at_revision(
+    runtime: &Runtime,
+    current_revision: &str,
+    revision: &str,
+) -> Result<(), Code> {
+    let guard = runtime.lock()?;
+    if runtime.current_revision()? == revision {
+        let mut profiles = sb4a_core::profiles::load(runtime);
+        if let Some(profile) = profiles
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.revision == current_revision)
+        {
+            profile.revision = revision.to_owned();
+            sb4a_core::profiles::save(runtime, &profiles)?;
+        } else {
+            sb4a_core::profiles::ensure_current(runtime, &mut profiles)?;
+            sb4a_core::profiles::save(runtime, &profiles)?;
+        }
+        let mut subscriptions = sb4a_core::subscription::load(runtime);
+        if let Some(subscription) = subscriptions
+            .subscriptions
+            .iter_mut()
+            .find(|subscription| subscription.revision == current_revision)
+        {
+            subscription.revision = revision.to_owned();
+            sb4a_core::subscription::save(runtime, &subscriptions)?;
+        }
+    }
+    drop(guard);
+    Ok(())
+}
+
+/// Returns the chosen tag, or `None` when the config already has a Tailscale
+/// endpoint.
+fn add_tailscale_endpoint(config: &mut serde_json::Value) -> Result<Option<String>, Code> {
+    let config = config.as_object_mut().ok_or(error::CONFIG_INVALID)?;
+    if config
+        .get("endpoints")
+        .and_then(|value| value.as_array())
+        .is_some_and(|endpoints| {
+            endpoints.iter().any(|endpoint| {
+                endpoint.get("type").and_then(|value| value.as_str()) == Some("tailscale")
+            })
+        })
+    {
+        return Ok(None);
+    }
+    // sing-box tags share one namespace across inbounds, outbounds and
+    // endpoints; avoid producing a duplicate when "tailscale" is taken.
+    let mut used = std::collections::HashSet::new();
+    for key in ["inbounds", "outbounds", "endpoints"] {
+        if let Some(items) = config.get(key).and_then(|value| value.as_array()) {
+            for item in items {
+                if let Some(tag) = item.get("tag").and_then(|value| value.as_str()) {
+                    used.insert(tag.to_owned());
+                }
+            }
+        }
+    }
+    let mut tag = "tailscale".to_owned();
+    let mut attempt = 2;
+    while used.contains(&tag) {
+        tag = format!("tailscale-{attempt}");
+        attempt += 1;
+    }
+    let endpoints = config
+        .entry("endpoints")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+        .ok_or(error::CONFIG_INVALID)?;
+    endpoints.push(serde_json::json!({
+        "type": "tailscale",
+        "tag": tag,
+        "hostname": "sb4a"
+    }));
+    Ok(Some(tag))
+}
+
+/// rootbox owns the live endpoint, so actions go through a root-only command
+/// file and a result file. The control lock serializes writers.
+fn tailscale_action(
+    runtime: &Runtime,
+    endpoint: &str,
+    action: &str,
+    stable_id: &str,
+) -> Result<(), Code> {
+    if endpoint.is_empty() || endpoint.len() > 512 || stable_id.len() > 512 {
+        return Err(error::ARGUMENTS_INVALID);
+    }
+    let _guard = runtime.try_lock()?;
+    if runtime.status().phase != "connected" {
+        return Err(error::TAILSCALE_NOT_RUNNING);
+    }
+    let (_, snapshot) = runtime.current()?;
+    let snapshot = snapshot.ok_or(error::CONFIG_MISSING)?;
+    if !tailscale_endpoints_from_config(&snapshot.config)
+        .iter()
+        .any(|item| item.get("tag").and_then(|value| value.as_str()) == Some(endpoint))
+    {
+        return Err(error::TAILSCALE_NOT_FOUND);
+    }
+    let command_path = runtime.path(&["runtime", "tailscale.cmd"]);
+    let result_path = runtime.path(&["runtime", "tailscale.result"]);
+    let _ = std::fs::remove_file(&result_path);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let id = format!("{}-{nanos}", std::process::id());
+    let created_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or_default();
+    sb4a_core::atomic::write_json(
+        &command_path,
+        &serde_json::json!({
+            "id": id,
+            "endpoint": endpoint,
+            "action": action,
+            "stableId": stable_id,
+            "createdAt": created_at,
+        }),
+    )
+    .map_err(|_| error::STATE_WRITE_FAILED)?;
+    // rootbox can sit behind one 8 s action and then spend 8 s on this one;
+    // wait long enough that a reported timeout really means it did not run.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if let Ok(result) =
+            sb4a_core::atomic::read_json::<serde_json::Value>(&result_path, TAILSCALE_RESULT_MAX)
+        {
+            if result.get("id").and_then(|value| value.as_str()) == Some(id.as_str()) {
+                let _ = std::fs::remove_file(&result_path);
+                if result.get("ok").and_then(|value| value.as_bool()) == Some(true) {
+                    println!("{}", serde_json::json!({ "ok": true }));
+                    return Ok(());
+                }
+                return Err(
+                    match result
+                        .get("error")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                    {
+                        "tailscale_not_found" => error::TAILSCALE_NOT_FOUND,
+                        "tailscale_not_running" => error::TAILSCALE_NOT_RUNNING,
+                        "tailscale_timeout" => error::TAILSCALE_TIMEOUT,
+                        "arguments_invalid" => error::ARGUMENTS_INVALID,
+                        _ => error::TAILSCALE_ACTION_FAILED,
+                    },
+                );
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A timed-out CLI must not leave a command that rootbox will execute after
+    // the user has moved on. Only remove the file if it is still ours; rootbox
+    // may have moved it to the processing path.
+    if let Ok(value) = sb4a_core::atomic::read_json::<serde_json::Value>(&command_path, 8 << 10) {
+        if value.get("id").and_then(|value| value.as_str()) == Some(id.as_str()) {
+            let _ = std::fs::remove_file(&command_path);
+        }
+    }
+    if runtime.status().phase != "connected" {
+        return Err(error::TAILSCALE_NOT_RUNNING);
+    }
+    Err(error::TAILSCALE_TIMEOUT)
+}
+
 /// Select a node in a selector through the Clash API and remember it for the
 /// current revision, so the next start re-applies it as the selector default.
 fn select_node(runtime: &Runtime, group: &str, tag: &str) -> Result<(), Code> {
@@ -1266,7 +1729,7 @@ fn import_bytes(runtime: &Runtime, raw: &[u8], requested_name: Option<&str>) -> 
 /// `--save`. The snapshot is the module's own envelope, so a re-import keeps
 /// plugins, ruleset files and the profile name intact.
 fn export_config(runtime: &Runtime, revision: Option<&str>, save: bool) -> Result<(), Code> {
-    let (revision, snapshot) = match revision {
+    let (revision, mut snapshot) = match revision {
         Some(revision) => {
             if !snapshot::is_revision(revision) {
                 return Err(error::REVISION_INVALID);
@@ -1283,6 +1746,10 @@ fn export_config(runtime: &Runtime, revision: Option<&str>, save: bool) -> Resul
             (revision, snapshot.ok_or(error::CONFIG_MISSING)?)
         }
     };
+    // Revisions staged before the precondition fix still carry the CAS value.
+    // It is request metadata, not config content: strip it on the way out so
+    // every export can be imported again.
+    snapshot.expected_revision.clear();
     let bytes = serde_json::to_vec(&snapshot).map_err(|_| error::SNAPSHOT_INVALID)?;
     if !save {
         println!("{}", String::from_utf8_lossy(&bytes));
@@ -1472,14 +1939,22 @@ fn use_profile(runtime: &Runtime, revision: &str) -> Result<(), Code> {
     Ok(())
 }
 
-fn apply(runtime: &Runtime, snapshot: Snapshot) -> Result<String, Code> {
+/// Consume the revision precondition: check it against the current revision,
+/// then clear it so it is never written into the staged snapshot.
+fn check_expected_revision(snapshot: &mut Snapshot, current: &str) -> Result<(), Code> {
+    if !snapshot.expected_revision.is_empty() && snapshot.expected_revision != current {
+        return Err(error::REVISION_CONFLICT);
+    }
+    snapshot.expected_revision.clear();
+    Ok(())
+}
+
+fn apply(runtime: &Runtime, mut snapshot: Snapshot) -> Result<String, Code> {
     let guard = runtime.lock()?;
     let (current_revision, current) = runtime.current()?;
     // An empty expectedRevision means "no precondition"; the desktop CLI has no
     // revision to echo back, while the app protocol still gets compare-and-swap.
-    if !snapshot.expected_revision.is_empty() && snapshot.expected_revision != current_revision {
-        return Err(error::REVISION_CONFLICT);
-    }
+    check_expected_revision(&mut snapshot, &current_revision)?;
     if let Some(existing) = &current {
         if same_content(existing, &snapshot) {
             return Ok(current_revision);
@@ -2154,6 +2629,163 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].tag, "a");
         assert_eq!(nodes[0].port, 443);
+    }
+
+    #[test]
+    fn tailscale_endpoints_are_extracted_in_config_order() {
+        let config = serde_json::json!({
+            "endpoints": [
+                {"type": "wireguard", "tag": "wg"},
+                {"type": "tailscale", "tag": "ts", "accept_routes": true, "hostname": "phone"},
+                {"type": "tailscale", "tag": "ts"},
+                {"type": "tailscale"}
+            ]
+        });
+        let endpoints = super::tailscale_endpoints_from_config(&config);
+        assert_eq!(endpoints.len(), 2);
+        assert_eq!(endpoints[0]["tag"], "ts");
+        assert_eq!(endpoints[0]["state"], "Stopped");
+        assert_eq!(endpoints[0]["acceptRoutes"], true);
+        assert_eq!(endpoints[0]["hostname"], "phone");
+        // sing-box auto-tags an untagged endpoint with its array index.
+        assert_eq!(endpoints[1]["tag"], "3");
+    }
+
+    #[test]
+    fn tailscale_login_urls_are_redacted_from_logs() {
+        assert_eq!(
+            super::redact_auth_url("Waiting for authentication: https://login.tailscale.com/a/abc"),
+            "Waiting for authentication: [redacted]"
+        );
+        assert_eq!(
+            super::redact_auth_url("Waiting for authentication: https://example.test/a y"),
+            "Waiting for authentication: [redacted] y"
+        );
+        assert_eq!(
+            super::redact_auth_url("Waiting for authentication: http://headscale.test/a"),
+            "Waiting for authentication: [redacted]"
+        );
+        assert_eq!(
+            super::redact_auth_url("controlclient: AuthURL is https://login.test/a tail"),
+            "controlclient: AuthURL is [redacted] tail"
+        );
+        assert_eq!(
+            super::redact_auth_url("Waiting for authentication: not-a-url"),
+            "Waiting for authentication: not-a-url"
+        );
+        assert_eq!(super::redact_auth_url("plain log line"), "plain log line");
+    }
+
+    #[test]
+    fn expected_revision_is_consumed_not_persisted() {
+        let mut snapshot = sb4a_core::snapshot::Snapshot {
+            schema_version: sb4a_core::state::PROTOCOL_VERSION,
+            expected_revision: "a".repeat(64),
+            config: serde_json::json!({"log": {"level": "warn"}}),
+            files: Default::default(),
+            plugins: Vec::new(),
+            performance_priority: false,
+            auto_start: false,
+            profile_id: 1,
+            profile_name: "test".to_owned(),
+        };
+        assert!(super::check_expected_revision(&mut snapshot, "b").is_err());
+        assert_eq!(snapshot.expected_revision.len(), 64);
+        super::check_expected_revision(&mut snapshot, "a".repeat(64).as_str()).unwrap();
+        assert!(snapshot.expected_revision.is_empty());
+    }
+
+    #[test]
+    fn tailscale_enable_appends_one_unique_endpoint() {
+        let mut config = serde_json::json!({"outbounds":[{"type":"direct","tag":"tailscale"}]});
+        assert_eq!(
+            super::add_tailscale_endpoint(&mut config).unwrap(),
+            Some("tailscale-2".to_owned())
+        );
+        assert_eq!(config["endpoints"][0]["type"], "tailscale");
+        assert_eq!(config["endpoints"][0]["tag"], "tailscale-2");
+        assert_eq!(config["endpoints"][0]["hostname"], "sb4a");
+        // Idempotent: a second call must not add another endpoint.
+        assert_eq!(super::add_tailscale_endpoint(&mut config).unwrap(), None);
+        assert_eq!(config["endpoints"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn tailscale_hostname_renames_the_addressed_endpoint() {
+        let mut config = serde_json::json!({
+            "endpoints": [
+                {"type": "tailscale", "tag": "ts"},
+                {"type": "tailscale"}
+            ]
+        });
+        assert!(
+            super::set_tailscale_hostname(&mut config, "ts", "sb4a").unwrap(),
+            "first assignment changes the config"
+        );
+        assert_eq!(config["endpoints"][0]["hostname"], "sb4a");
+        assert_eq!(config["endpoints"][1]["hostname"], serde_json::Value::Null);
+        // An untagged endpoint is addressed by its index in endpoints.
+        assert!(super::set_tailscale_hostname(&mut config, "1", "phone").unwrap());
+        assert_eq!(config["endpoints"][1]["hostname"], "phone");
+        // Same value is a no-op, unknown endpoint is rejected.
+        assert!(!super::set_tailscale_hostname(&mut config, "ts", "sb4a").unwrap());
+        assert!(super::set_tailscale_hostname(&mut config, "missing", "x").is_err());
+    }
+
+    #[test]
+    fn tailscale_hostname_stays_a_dns_label() {
+        assert_eq!(
+            super::normalize_tailscale_hostname("  sb4a  ").unwrap(),
+            "sb4a"
+        );
+        assert!(super::normalize_tailscale_hostname("Lin-Phone").is_ok());
+        for bad in [
+            "",
+            " ",
+            "-node",
+            "node-",
+            "my phone",
+            "手机",
+            &"a".repeat(64),
+        ] {
+            assert!(
+                super::normalize_tailscale_hostname(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn tailscale_merge_keeps_config_order_and_live_state() {
+        let config = serde_json::json!({
+            "endpoints": [
+                {"type": "tailscale", "tag": "ts1", "accept_routes": true},
+                {"type": "tailscale", "tag": "ts2"}
+            ]
+        });
+        let live = serde_json::json!({
+            "endpoints": [
+                {"tag": "ts2", "state": "Running", "network": "example.com", "peerCount": 2},
+                {"tag": "stale", "state": "Running"}
+            ]
+        });
+        let merged = super::merge_tailscale(&config, Some(&live), true);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0]["tag"], "ts1");
+        assert_eq!(merged[0]["state"], "Starting");
+        assert_eq!(merged[0]["acceptRoutes"], true);
+        assert_eq!(merged[1]["tag"], "ts2");
+        assert_eq!(merged[1]["state"], "Running");
+        assert!(merged.iter().all(|endpoint| endpoint["tag"] != "stale"));
+    }
+
+    #[test]
+    fn tailscale_merge_marks_stopped_when_core_is_down() {
+        let config = serde_json::json!({
+            "endpoints": [{"type": "tailscale", "tag": "ts"}]
+        });
+        let merged = super::merge_tailscale(&config, None, false);
+        assert_eq!(merged[0]["state"], "Stopped");
     }
 
     #[test]

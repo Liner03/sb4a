@@ -158,6 +158,11 @@ sing-box，避免 `www.google.com` 被运营商 DNS 投毒成假地址。未标�
 | `nodes` | 列出代理组、各组的当前选择和可测速节点 |
 | `delay [tag]` | 通过 Clash API 测一个节点或全部节点的延迟 |
 | `node select <group> <tag>` | 切换 selector 组当前节点（持久化，重启后仍生效） |
+| `tailscale status` | Tailscale 端点状态；需要登录时包含一次性登录 URL |
+| `tailscale enable` | 向当前配置追加一个带 tag 的 Tailscale endpoint（设备名默认 `sb4a`），不改路由 |
+| `tailscale hostname <endpoint> <name>` | 修改设备在 Tailscale 中的名称（会重启运行中的核心，保留登录） |
+| `tailscale exit-node <endpoint> <stable-id\|->` | 本次运行使用 / 清除出口节点 |
+| `tailscale logout <endpoint>` | 退出 Tailscale 登录并生成新的授权链接 |
 | `sub list` | 列出订阅、节点数、流量、更新时间和错误 |
 | `sub add <name> <url> [template]` | 拉取订阅并登记为同名配置；无参数时从 stdin 读 JSON |
 | `sub update [name]` | 更新一个或全部订阅；只有当前配置会重启核心 |
@@ -181,7 +186,7 @@ sing-box，避免 `www.google.com` 被运营商 DNS 投毒成假地址。未标�
 
 所有命令输出 JSON 信封（`config convert` 输出配置本身、`config list` 输出配置列表、
 `config export` / `config exports` 输出快照或文件列表、`ip` 输出出口信息、
-`nodes` / `delay` / `node select` 输出节点数据、`sub` / `template`
+`nodes` / `delay` / `node select` / `tailscale` 输出节点或 Tailscale 数据、`sub` / `template`
 输出订阅或模板数据、`ruleset status` 输出规则集状态、`share status` 输出热点共享
 状态，以上除外）。
 
@@ -248,8 +253,13 @@ sb4a share off
 支持从剪贴板粘贴链接），查看节点数、流量、到期时间和上次更新，更新、切换或删除订阅；
 节点段先列出代理组（默认显示 3 个，可展开全部），再列出具体出站的延迟；进入时不自动
 测速，点「开始测速」或右上角刷新才运行，测速最多 32 个并发，走核心的本地 Clash API；
-切换节点在代理组内点按（按配置 revision 持久化）。组内成员本身是代理组时不再显示假的
-「测速中」。导入页除了剪贴板还可以直接
+切换节点在代理组内点按（按配置 revision 持久化）。代理组页把组头、搜索框、控制行和
+「选择最快」固定在顶部，只滚动成员列表：成员超过 8 个的组提供搜索（节点名、服务器或
+类型）；控制行显示已测 / 超时数量和测速时间，提供「测速全部 / 重测」和「按延迟」排序
+（已测的从快到慢，超时和未测在后，当前节点置顶）；「选择最快」在当前筛选结果里直接
+选中延迟最低的成员，有筛选时标注「筛选内」。搜索、排序或进入另一个组会把列表滚回
+顶部；点按测速或切换会收起键盘。当前行同时显示延迟和「当前」；长列表只绘制可见行，
+组内成员本身是代理组时不再显示假的「测速中」。导入页除了剪贴板还可以直接
 点选 `Download/sb4a/` 里的 `.json` 恢复；导出把当前配置快照存到同一目录。设置分为
 连接、维护、关于：连接里是开机自启、热点共享和（共享开启且核心运行时）重新应用共享
 规则；维护里是规则集和日志；关于是版本与许可证。设置里的「热点共享」开关用
@@ -512,6 +522,31 @@ DoH 如果写域名（`"server": "dns.google"`）会报
 的工作目录是 `generations/<rev>/run`，每次 `config apply` 都会重建。模块会把它
 改写到 `/data/adb/sb4a/endpoints/<tag>`（0700），所以换配置不会丢节点身份、不用
 重新登录。自己写了绝对路径的话不会被覆盖。
+
+App 的 设置 → Tailscale 直接管理运行中的 endpoint：后端状态、tailnet 名称与本机
+地址、设备名称、浏览器登录链接、出口节点切换和退出登录。当前配置没有 endpoint
+时，页面提供“为当前配置启用 Tailscale”，由 `sb4a tailscale enable` 追加一个带
+tag 的 endpoint（设备名默认 `sb4a`，不改 `route`），然后就能登录。设备名称可以
+在页面里改，对应 `sb4a tailscale hostname <endpoint> <name>`：名称是 1–63 个
+英文、数字或连字符，写入当前配置并重启运行中的核心，登录状态保留。App 只把登录
+链接交给浏览器，不显示也不写日志；核心 stderr 在写入 `core.log` 前就会把登录链接
+（`Waiting for authentication:` / `AuthURL is` 后的 URL）替换成 `[redacted]`，
+日志页和 `sb4a logs` 读取时再兜底脱敏。命令行同样可用：
+
+```sh
+sb4a tailscale status
+sb4a tailscale hostname ts sb4a           # 设备名称
+sb4a tailscale exit-node ts <stable-id>   # 出口节点
+sb4a tailscale exit-node ts -             # 清除出口节点
+sb4a tailscale logout ts                  # 退出后重新生成登录链接
+```
+
+`tailscale status` 在需要登录时会带上一次性登录 URL；URL 等同于凭据，不要转发
+或贴到日志里。出口节点和退出登录只影响当前运行的实例，重启核心后回到配置里的
+默认值——rootbox 会在启动时清掉 tailscale 持久化的出口节点选择。rootbox 把状态
+写在 `/data/adb/sb4a/runtime/tailscale.json`（0600）。由订阅生成的配置请注意：
+`sub update` 会按模板重新生成，手动启用的 endpoint 会被覆盖；需要长期保留就写进
+订阅模板。
 
 ### Clash API、节点延迟与选择
 
