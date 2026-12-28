@@ -80,7 +80,8 @@ sb4a config convert < config.json > portable.json
 |---|---|
 | 删除 `$schema`、`http_clients` | sing-box 不认这些字段 |
 | 删除 `experimental`（`clash_api` / `cache_file`） | 桌面绑 127.0.0.1:20123；`cache.db` 路径在只读的模块目录里 |
-| TUN 改为 `172.19.0.1/30`、`mtu:9000`、`strict_route:true`，删除 `interface_name` 等废弃字段 | 原配置的 IPv6 段在部分运营商下会直接断网；IPv4-only 时由 `strict_route` 拒绝 IPv6，避免绕过代理直连；未指定 `stack` 时用核心默认栈 `mixed` |
+| TUN 改为 `172.19.0.1/30`、`mtu:9000`、`strict_route:true`，删除 `gso`、`endpoint_independent_nat`、`interface_name` | 原配置的 IPv6 段在部分运营商下会直接断网；IPv4-only 时由 `strict_route` 拒绝 IPv6，避免绕过代理直连；未指定 `stack` 时用核心默认栈 `mixed` |
+| 旧版 `outbound: "any"` DNS 规则迁移为 `route.default_domain_resolver` | 旧写法已废弃；只在单一规则且选项可等价表示时迁移，其余保留原样 |
 | 删除 `route.find_process` | 需要平台级连接归属查询，裸模块没有。留着会让进程类规则静默失效 |
 | `geosite_cn.srs` / `.../geo/geosite/cn.json` → `geosite:cn` | 桌面规则集文件不在手机上 |
 | 剔除无法映射的本地规则集，并清掉引用它的规则 | 比如 GUI 的 `direct.json`，里面有 `process_path: /opt/homebrew/bin/cloudflared`，无法移植 |
