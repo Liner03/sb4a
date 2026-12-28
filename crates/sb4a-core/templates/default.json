@@ -18,10 +18,7 @@
     ],
     "rules": [
       {
-        "outbound": "any",
-        "server": "local"
-      },
-      {
+        "action": "route",
         "rule_set": "geosite-cn",
         "server": "local"
       }
@@ -37,8 +34,7 @@
       ],
       "mtu": 9000,
       "auto_route": true,
-      "strict_route": true,
-      "stack": "system"
+      "strict_route": true
     }
   ],
   "outbounds": [
@@ -65,10 +61,6 @@
     {
       "type": "direct",
       "tag": "direct"
-    },
-    {
-      "type": "block",
-      "tag": "block"
     }
   ],
   "route": {
@@ -81,14 +73,17 @@
         "action": "hijack-dns"
       },
       {
+        "action": "route",
         "ip_is_private": true,
         "outbound": "direct"
       },
       {
+        "action": "route",
         "rule_set": "geosite-cn",
         "outbound": "direct"
       },
       {
+        "action": "route",
         "rule_set": "geoip-cn",
         "outbound": "direct"
       }
@@ -106,7 +101,10 @@
       }
     ],
     "final": "节点选择",
-    "auto_detect_interface": true
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "local"
+    }
   },
   "experimental": {
     "cache_file": {

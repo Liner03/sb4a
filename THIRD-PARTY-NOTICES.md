@@ -2,7 +2,7 @@
 
 ## sing-box
 
-`bin/rootbox` is built from github.com/sagernet/sing-box v1.15.0-alpha.10
+`bin/rootbox` is built from github.com/sagernet/sing-box v1.14.11
 and therefore includes sing-box and its dependencies. sing-box is
 GPL-3.0-or-later; the upstream license text follows.
 
