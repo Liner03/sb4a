@@ -51,15 +51,19 @@ pub fn make_portable(config: &mut Value) -> Result<Report, Code> {
             match inbound.get("type").and_then(Value::as_str) {
                 Some("tun") => {
                     // IPv6 on the tun address breaks connectivity on carriers
-                    // that hand out an unreachable v6 prefix; strict_route
-                    // fights Android's own routing rules.
-                    inbound.insert("address".into(), serde_json::json!(["172.19.0.1/30"]));
-                    inbound.insert("mtu".into(), serde_json::json!(1500));
-                    inbound.insert("strict_route".into(), Value::Bool(false));
-                    inbound
-                        .entry("stack")
-                        .or_insert_with(|| Value::String("system".into()));
+                    // that hand out an unreachable v6 prefix; without it,
+                    // strict_route rejects IPv6 instead of leaking it direct.
+                    // Keep the Android default MTU; omit stack so the core
+                    // picks its default (mixed when built with gvisor).
+                    for key in ["gso", "endpoint_independent_nat"] {
+                        if inbound.remove(key).is_some() {
+                            report.removed.push(format!("tun.{key}"));
+                        }
+                    }
                     inbound.remove("interface_name");
+                    inbound.insert("address".into(), serde_json::json!(["172.19.0.1/30"]));
+                    inbound.insert("mtu".into(), serde_json::json!(9000));
+                    inbound.insert("strict_route".into(), Value::Bool(true));
                     report.normalised.push("tun".into());
                 }
                 Some("mixed") | Some("socks") | Some("http") => {
@@ -70,6 +74,8 @@ pub fn make_portable(config: &mut Value) -> Result<Report, Code> {
             }
         }
     }
+
+    migrate_legacy_dns_rules(root, &mut report);
 
     // `find_process` needs platform connection-owner lookup, which a bare root
     // module does not provide; leaving it on makes every rule that is not
@@ -164,6 +170,132 @@ pub fn make_portable(config: &mut Value) -> Result<Report, Code> {
     Ok(report)
 }
 
+/// Migrate the legacy `outbound: any` DNS rule into the modern
+/// `route.default_domain_resolver`. Only a single rule whose options fit
+/// `default_domain_resolver` losslessly is migrated; anything else is left
+/// untouched so user semantics are not silently dropped.
+fn migrate_legacy_dns_rules(root: &mut Map<String, Value>, report: &mut Report) {
+    if !matches!(
+        root.get("route"),
+        None | Some(Value::Null) | Some(Value::Object(_))
+    ) {
+        return;
+    }
+    let existing_resolver = match root
+        .get("route")
+        .and_then(|route| route.get("default_domain_resolver"))
+    {
+        None | Some(Value::Null) => None,
+        Some(Value::String(server)) => Some(server.as_str()),
+        Some(Value::Object(map)) => match map.get("server").and_then(Value::as_str) {
+            Some(server) => Some(server),
+            None => return,
+        },
+        _ => return,
+    };
+    let Some(rules) = root
+        .get("dns")
+        .and_then(|dns| dns.get("rules"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    let mut any_rules = 0usize;
+    let mut candidate: Option<(usize, Option<Value>)> = None;
+    for (index, rule) in rules.iter().enumerate() {
+        let Some(map) = rule.as_object() else {
+            continue;
+        };
+        let Some(outbound) = map.get("outbound") else {
+            continue;
+        };
+        let tags: Vec<&str> = match outbound {
+            Value::String(tag) => vec![tag.as_str()],
+            Value::Array(values) => values.iter().filter_map(Value::as_str).collect(),
+            _ => continue,
+        };
+        if !tags.contains(&"any") {
+            continue;
+        }
+        any_rules += 1;
+        let route_fields_only = map.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "outbound"
+                    | "action"
+                    | "server"
+                    | "strategy"
+                    | "timeout"
+                    | "disable_cache"
+                    | "disable_optimistic_cache"
+                    | "rewrite_ttl"
+                    | "client_subnet"
+            )
+        });
+        let is_route = matches!(
+            map.get("action").and_then(Value::as_str),
+            None | Some("route")
+        );
+        let Some(server) = map.get("server").and_then(Value::as_str) else {
+            continue;
+        };
+        if !route_fields_only || !is_route {
+            continue;
+        }
+        if let Some(known) = existing_resolver {
+            // The existing resolver wins anyway; only drop a plain duplicate.
+            let plain = map
+                .keys()
+                .all(|key| matches!(key.as_str(), "outbound" | "action" | "server"));
+            if known != server || !plain {
+                continue;
+            }
+            candidate = Some((index, None));
+            continue;
+        }
+        let mut resolver = Map::new();
+        resolver.insert("server".into(), Value::String(server.to_owned()));
+        for key in [
+            "strategy",
+            "timeout",
+            "disable_cache",
+            "disable_optimistic_cache",
+            "rewrite_ttl",
+            "client_subnet",
+        ] {
+            if let Some(value) = map.get(key) {
+                resolver.insert(key.into(), value.clone());
+            }
+        }
+        candidate = Some((index, Some(Value::Object(resolver))));
+    }
+    if any_rules != 1 {
+        return;
+    }
+    let Some((index, resolver)) = candidate else {
+        return;
+    };
+    if let Some(resolver) = resolver {
+        let route = root
+            .entry("route")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if route.is_null() {
+            *route = Value::Object(Map::new());
+        }
+        if let Some(route) = route.as_object_mut() {
+            route.insert("default_domain_resolver".into(), resolver);
+        }
+    }
+    if let Some(rules) = root
+        .get_mut("dns")
+        .and_then(|dns| dns.get_mut("rules"))
+        .and_then(Value::as_array_mut)
+    {
+        rules.remove(index);
+    }
+    report.removed.push("dns rule outbound".into());
+}
+
 /// `.../geo/geosite/cn.json` -> ("geosite", "cn")
 fn family_code_from_url(url: &str) -> Option<(&'static str, String)> {
     let tail = url.split("/geo/").nth(1)?;
@@ -227,8 +359,17 @@ mod tests {
             "inbounds": [
                 {"type": "mixed", "tag": "mixed-in", "listen": "192.168.1.5", "listen_port": 20122},
                 {"type": "tun", "tag": "tun-in", "address": ["172.18.0.1/30", "fc00::/18"],
-                 "mtu": 0, "strict_route": true, "interface_name": "utun5"}
+                 "mtu": 0, "strict_route": true, "interface_name": "utun5", "gso": true,
+                 "endpoint_independent_nat": false}
             ],
+            "dns": {
+                "servers": [{"type": "local", "tag": "local"}],
+                "rules": [
+                    {"action": "route", "server": "local",
+                     "domain_suffix": ["example.com"], "strategy": "prefer_ipv6"},
+                    {"outbound": "any", "server": "local"}
+                ]
+            },
             "outbounds": [{"type": "direct", "tag": "direct"}],
             "route": {
                 "final": "direct",
@@ -255,6 +396,18 @@ mod tests {
         let report = make_portable(&mut config).unwrap();
         assert!(report.removed.contains(&"experimental".to_string()));
         assert_eq!(report.rulesets, 2);
+        assert!(report.removed.contains(&"tun.gso".to_string()));
+        assert!(report
+            .removed
+            .contains(&"tun.endpoint_independent_nat".to_string()));
+        assert!(report.removed.contains(&"dns rule outbound".to_string()));
+        let dns_rules = config["dns"]["rules"].as_array().unwrap();
+        assert_eq!(dns_rules.len(), 1);
+        assert_eq!(dns_rules[0]["strategy"], "prefer_ipv6");
+        assert_eq!(
+            config["route"]["default_domain_resolver"],
+            serde_json::json!({"server": "local"})
+        );
         // The file-backed custom set has no portable equivalent.
         assert_eq!(report.dropped, vec!["custom".to_string()]);
         assert_eq!(config["route"]["rule_set"].as_array().unwrap().len(), 2);
@@ -268,10 +421,14 @@ mod tests {
             config["inbounds"][1]["address"],
             serde_json::json!(["172.19.0.1/30"])
         );
-        assert_eq!(config["inbounds"][1]["mtu"], 1500);
-        assert_eq!(config["inbounds"][1]["strict_route"], false);
-        assert_eq!(config["inbounds"][1]["stack"], "system");
+        assert_eq!(config["inbounds"][1]["mtu"], 9000);
+        assert_eq!(config["inbounds"][1]["strict_route"], true);
+        assert!(config["inbounds"][1].get("stack").is_none());
         assert!(config["inbounds"][1].get("interface_name").is_none());
+        assert!(config["inbounds"][1].get("gso").is_none());
+        assert!(config["inbounds"][1]
+            .get("endpoint_independent_nat")
+            .is_none());
         assert_eq!(config["inbounds"][0]["listen"], "127.0.0.1");
 
         let rule_sets = &config["route"]["rule_set"];
@@ -279,6 +436,101 @@ mod tests {
         assert_eq!(rule_sets[0]["path"], "geosite:cn");
         assert_eq!(rule_sets[0]["tag"], "cn");
         assert_eq!(rule_sets[1]["path"], "geoip:cn");
+    }
+
+    #[test]
+    fn preserves_explicit_tun_stack() {
+        let mut config = serde_json::json!({
+            "inbounds": [{"type": "tun", "tag": "tun-in", "stack": "gvisor"}]
+        });
+        make_portable(&mut config).unwrap();
+        assert_eq!(config["inbounds"][0]["stack"], "gvisor");
+    }
+
+    #[test]
+    fn migrates_legacy_dns_rule_options() {
+        let mut config = serde_json::json!({
+            "dns": {
+                "servers": [{"type": "local", "tag": "local"}],
+                "rules": [{
+                    "outbound": "any", "server": "local", "strategy": "prefer_ipv4",
+                    "timeout": "5s", "disable_cache": true, "disable_optimistic_cache": true,
+                    "rewrite_ttl": 60, "client_subnet": "1.1.1.1"
+                }]
+            }
+        });
+        let report = make_portable(&mut config).unwrap();
+        assert!(report.removed.contains(&"dns rule outbound".to_string()));
+        assert!(config["dns"]["rules"].as_array().unwrap().is_empty());
+        assert_eq!(
+            config["route"]["default_domain_resolver"],
+            serde_json::json!({
+                "server": "local", "strategy": "prefer_ipv4", "timeout": "5s",
+                "disable_cache": true, "disable_optimistic_cache": true,
+                "rewrite_ttl": 60, "client_subnet": "1.1.1.1"
+            })
+        );
+    }
+
+    #[test]
+    fn keeps_legacy_dns_rule_without_route_object() {
+        let mut config = serde_json::json!({
+            "dns": {"rules": [{"outbound": "any", "server": "local"}]},
+            "route": "invalid"
+        });
+        let report = make_portable(&mut config).unwrap();
+        assert_eq!(config["dns"]["rules"].as_array().unwrap().len(), 1);
+        assert!(!report.removed.contains(&"dns rule outbound".to_string()));
+    }
+
+    #[test]
+    fn keeps_legacy_dns_rules_that_cannot_migrate_losslessly() {
+        for rule in [
+            serde_json::json!({"outbound": "any", "server": "local", "remove_client_subnet": true}),
+            serde_json::json!({"outbound": "any", "server": "local", "speculative": true}),
+            serde_json::json!({"outbound": "any", "server": "local", "domain": ["example.com"]}),
+            serde_json::json!({"outbound": "any", "server": "local", "action": "reject"}),
+        ] {
+            let mut config = serde_json::json!({"dns": {"rules": [rule]}});
+            let report = make_portable(&mut config).unwrap();
+            assert!(report.removed.is_empty());
+            assert_eq!(config["dns"]["rules"].as_array().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn keeps_ambiguous_or_conflicting_legacy_dns_rules() {
+        let mut config = serde_json::json!({
+            "dns": {"rules": [
+                {"outbound": "any", "server": "local"},
+                {"outbound": "any", "server": "google", "strategy": "prefer_ipv4"}
+            ]}
+        });
+        make_portable(&mut config).unwrap();
+        assert_eq!(config["dns"]["rules"].as_array().unwrap().len(), 2);
+        assert!(config.get("route").is_none());
+
+        let mut config = serde_json::json!({
+            "dns": {"rules": [{"outbound": "any", "server": "local", "strategy": "prefer_ipv6"}]},
+            "route": {"default_domain_resolver": {"server": "local"}}
+        });
+        make_portable(&mut config).unwrap();
+        assert_eq!(config["dns"]["rules"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            config["route"]["default_domain_resolver"],
+            serde_json::json!({"server": "local"})
+        );
+
+        let mut config = serde_json::json!({
+            "dns": {"rules": [{"outbound": "any", "server": "local"}]},
+            "route": null
+        });
+        make_portable(&mut config).unwrap();
+        assert!(config["dns"]["rules"].as_array().unwrap().is_empty());
+        assert_eq!(
+            config["route"]["default_domain_resolver"],
+            serde_json::json!({"server": "local"})
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ if command -v go >/dev/null 2>&1; then
 else
   docker run --rm -v "$(cd .. && pwd)":/work -v sb4a-go:/go -w /work/go \
     -e GOPROXY -e CGO_ENABLED=0 -e GOOS=android -e GOARCH=arm64 \
-    "${BUILD_IMAGE:-golang:1.25-bookworm}" \
+    "${BUILD_IMAGE:-golang:1.26-bookworm}" \
     go build -trimpath -tags "$TAGS" -ldflags='-s -w' -o /work/target/android/arm64-v8a/rootbox .
 fi
 
