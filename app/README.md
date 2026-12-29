@@ -142,13 +142,13 @@ JSON it prints. The module and the CLI stay the source of truth.
   The bridge pushes the full status once per second over NDJSON on
   stdin/stdout, so there is no status polling and no `su` per command. Commands
   are argv vectors against the same binary; no shell is involved. Reads
-  (profiles, subscriptions, nodes, exports, rulesets, share status, logs) never
-  lock the UI: a tap preempts the read and runs immediately; the read's late
-  answer is discarded by a command generation. Only mutating commands dim the
-  page. If the bridge exits, the app reconnects and the status stream resumes.
-  The app bar action is contextual: refresh on 日志 / 规则集, a plus on 订阅,
-  refresh on 节点, and no action on 概览, 设置, the 配置 segment, import, group,
-  subscription detail or add.
+  (profiles, subscriptions, nodes, exports, rulesets, apps status, share
+  status, logs) never lock the UI: a tap preempts the read and runs immediately;
+  the read's late answer is discarded by a command generation. Only mutating
+  commands dim the page. If the bridge exits, the app reconnects and the status
+  stream resumes. The app bar action is contextual: refresh on 日志 / 规则集 /
+  应用分流, a plus on 订阅, refresh on 节点, and no action on 概览, 设置, the
+  配置 segment, import, group, subscription detail or add.
 - A latency batch can take a while. Navigation and the visible controls stay
   enabled during it; state-changing taps are queued and run when the batch
   returns, and a toast says 测速进行中，操作已排队 (已排队：<tag> for a node)
@@ -157,8 +157,8 @@ JSON it prints. The module and the CLI stay the source of truth.
 - Touch feedback is a state layer (90 ms in, 200 ms out) on rows, buttons, app
   bar actions and the navigation / segment cells, with Android haptics:
   context click for navigation and reads, confirm for start / stop / restart,
-  config switch, node select and subscription writes, reject when a mutating
-  command fails. The navigation indicator slides over 250 ms and the segment
+  config switch, node select, subscription writes and saving 应用分流, reject
+  when a mutating command fails. The navigation indicator slides over 250 ms and the segment
   fill over 220 ms; page changes fade through in 180 ms; the toast rises 8 dp
   as it fades in. Data figures still step with the 1 s pushed sample.
 - Follows the system light/dark theme and the system status/navigation-bar

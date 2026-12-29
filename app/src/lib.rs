@@ -596,12 +596,7 @@ fn installed_apps(app: &AndroidApp) -> Result<Vec<InstalledApp>, String> {
                             package.clone()
                         } else {
                             let label_str = env
-                                .call_method(
-                                    &label_obj,
-                                    "toString",
-                                    "()Ljava/lang/String;",
-                                    &[],
-                                )?
+                                .call_method(&label_obj, "toString", "()Ljava/lang/String;", &[])?
                                 .l()?;
                             let label_str = jni::objects::JString::from(label_str);
                             match env.get_string(&label_str) {
@@ -614,8 +609,7 @@ fn installed_apps(app: &AndroidApp) -> Result<Vec<InstalledApp>, String> {
                         };
                         // ApplicationInfo.FLAG_SYSTEM
                         let flags = env.get_field(&info, "flags", "I")?.i()?;
-                        let search =
-                            format!("{} {}", label.to_lowercase(), package.to_lowercase());
+                        let search = format!("{} {}", label.to_lowercase(), package.to_lowercase());
                         Ok(InstalledApp {
                             package,
                             label,
@@ -633,11 +627,7 @@ fn installed_apps(app: &AndroidApp) -> Result<Vec<InstalledApp>, String> {
     match result {
         Ok(mut apps) => {
             apps.sort_by_cached_key(|app| {
-                (
-                    app.system,
-                    app.label.to_lowercase(),
-                    app.package.clone(),
-                )
+                (app.system, app.label.to_lowercase(), app.package.clone())
             });
             Ok(apps)
         }
@@ -1689,16 +1679,13 @@ impl Sb4aApp {
                             // A refresh must not wipe edits the user has not
                             // saved yet.
                             if !self.apps_dirty() {
-                                self.apps_mode = if matches!(
-                                    filter.mode.as_str(),
-                                    "allow" | "exclude"
-                                ) {
-                                    filter.mode.clone()
-                                } else {
-                                    "off".to_owned()
-                                };
-                                self.apps_selected =
-                                    filter.packages.iter().cloned().collect();
+                                self.apps_mode =
+                                    if matches!(filter.mode.as_str(), "allow" | "exclude") {
+                                        filter.mode.clone()
+                                    } else {
+                                        "off".to_owned()
+                                    };
+                                self.apps_selected = filter.packages.iter().cloned().collect();
                             }
                             self.apps_saved = Some(filter);
                             self.apps_error = None;
@@ -1733,7 +1720,7 @@ impl Sb4aApp {
                     let code = cli_error(&result);
                     self.apps_error = Some(match code.as_str() {
                         "core_start_failed" | "startup_timeout" => {
-                            "核心启动失败，已恢复原设置".to_owned()
+                            "核心启动失败，已尝试恢复原设置".to_owned()
                         }
                         _ => unknown_error_text(&code, "应用分流保存失败"),
                     });
@@ -2069,7 +2056,9 @@ impl Sb4aApp {
                 self.apps_installed_error = None;
             }
             Err(err) => {
-                self.apps_installed = Some(Vec::new());
+                if self.apps_installed.is_none() {
+                    self.apps_installed = Some(Vec::new());
+                }
                 self.apps_installed_error = Some(err);
             }
         }
@@ -2794,12 +2783,10 @@ impl Sb4aApp {
             }
             UiAction::SaveApps => {
                 if self.pending.is_none() {
-                    let mut packages: Vec<String> =
-                        self.apps_selected.iter().cloned().collect();
+                    let mut packages: Vec<String> = self.apps_selected.iter().cloned().collect();
                     packages.sort();
-                    let input =
-                        serde_json::json!({ "mode": self.apps_mode, "packages": packages })
-                            .to_string();
+                    let input = serde_json::json!({ "mode": self.apps_mode, "packages": packages })
+                        .to_string();
                     self.apps_error = None;
                     self.apps_notice = None;
                     self.spawn_with_input(
@@ -3058,8 +3045,7 @@ impl App for Sb4aApp {
         let apps_installed = std::mem::take(&mut self.apps_installed);
         let apps_installed_error = self.apps_installed_error.clone();
         let apps_saved = self.apps_saved.clone();
-        let apps_loading =
-            self.refresh_apps_next || self.pending == Some(Pending::AppsStatus);
+        let apps_loading = self.refresh_apps_next || self.pending == Some(Pending::AppsStatus);
         let apps_saving = self.pending == Some(Pending::AppsSet);
         let apps_error = self.apps_error.clone();
         let apps_notice = self.apps_notice.clone();
@@ -6315,7 +6301,7 @@ fn apps_page(
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
-    let interactive = enabled && !saving && !loading;
+    let interactive = enabled && !saving && !loading && saved.is_some();
     ui.add_space(4.0);
     section_header(ui, p, "模式");
     let modes = [
@@ -6323,10 +6309,8 @@ fn apps_page(
         ("allow", "仅所选"),
         ("exclude", "排除所选"),
     ];
-    let (row, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 40.0),
-        egui::Sense::hover(),
-    );
+    let (row, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
     let gap = 8.0;
     let width = (row.width() - gap * 2.0) / 3.0;
     for (index, (value, label)) in modes.iter().enumerate() {
@@ -6347,15 +6331,20 @@ fn apps_page(
         _ => "关闭：所有应用经过核心。",
     };
     ui.label(
-        egui::RichText::new(format!("{hint}系统 DNS 仍按配置规则解析。"))
-            .size(12.0)
-            .color(p.on_page_variant),
+        egui::RichText::new(format!(
+            "{hint}系统 DNS 仍按配置规则解析；需要 TUN 开启 auto_route。"
+        ))
+        .size(12.0)
+        .color(p.on_page_variant),
     );
     ui.add_space(10.0);
     let dirty = saved.is_some_and(|saved| {
         saved.mode != mode
             || saved.packages.len() != selected.len()
-            || saved.packages.iter().any(|package| !selected.contains(package))
+            || saved
+                .packages
+                .iter()
+                .any(|package| !selected.contains(package))
     });
     let allow_empty = mode == "allow" && selected.is_empty();
     let can_save = interactive && saved.is_some() && !allow_empty;
@@ -6391,27 +6380,36 @@ fn apps_page(
         ui.add_space(12.0);
     }
     let installed_loaded = installed.is_some();
-    let mut apps: Vec<InstalledApp> = installed.unwrap_or(&[]).to_vec();
-    let mut stale: Vec<String> = selected
-        .iter()
-        .filter(|package| !apps.iter().any(|app| &app.package == *package))
-        .cloned()
-        .collect();
-    stale.sort();
-    for package in stale {
-        apps.push(InstalledApp {
-            label: package.clone(),
-            search: package.to_lowercase(),
-            package,
-            system: false,
-            stale: true,
-        });
+    let installed_slice = installed.unwrap_or(&[]);
+    // Only synthesize rows for saved packages when the installed list is
+    // trustworthy; a failed scan would mislabel every app as uninstalled.
+    let mut stale: Vec<InstalledApp> = Vec::new();
+    if installed_error.is_none() {
+        let mut missing: Vec<String> = selected
+            .iter()
+            .filter(|package| !installed_slice.iter().any(|app| &app.package == *package))
+            .cloned()
+            .collect();
+        missing.sort();
+        stale = missing
+            .into_iter()
+            .map(|package| InstalledApp {
+                label: package.clone(),
+                search: package.to_lowercase(),
+                package,
+                system: false,
+                stale: true,
+            })
+            .collect();
     }
-    if apps.is_empty() {
+    let total = installed_slice.len() + stale.len();
+    if total == 0 {
         tailscale_empty(
             ui,
             p,
-            if installed_loaded {
+            if installed_error.is_some() {
+                "无法读取应用列表"
+            } else if installed_loaded {
                 "没有读取到应用"
             } else {
                 "正在读取应用列表…"
@@ -6423,8 +6421,9 @@ fn apps_page(
     apps_search_field(ui, p, query);
     ui.add_space(8.0);
     let needle = query.trim().to_lowercase();
-    let filtered: Vec<&InstalledApp> = apps
+    let filtered: Vec<&InstalledApp> = installed_slice
         .iter()
+        .chain(stale.iter())
         .filter(|app| needle.is_empty() || app.search.contains(&needle))
         .collect();
     let note = if dirty {
@@ -6435,7 +6434,7 @@ fn apps_page(
     section_header_note(
         ui,
         p,
-        &format!("应用 · {}/{}", filtered.len(), apps.len()),
+        &format!("应用 · {}/{}", filtered.len(), total),
         &note,
     );
     if filtered.is_empty() {
@@ -6589,11 +6588,17 @@ fn app_row(
             .rect_filled(box_rect, egui::CornerRadius::same(6), p.primary);
         let stroke = egui::Stroke::new(2.0, p.on_primary);
         ui.painter().line_segment(
-            [center + egui::vec2(-5.0, 0.0), center + egui::vec2(-1.5, 3.5)],
+            [
+                center + egui::vec2(-5.0, 0.0),
+                center + egui::vec2(-1.5, 3.5),
+            ],
             stroke,
         );
         ui.painter().line_segment(
-            [center + egui::vec2(-1.5, 3.5), center + egui::vec2(5.0, -3.5)],
+            [
+                center + egui::vec2(-1.5, 3.5),
+                center + egui::vec2(5.0, -3.5),
+            ],
             stroke,
         );
     } else {
@@ -8834,10 +8839,7 @@ fn draw_apps_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color
     let size = rect.width() * 0.34;
     let gap = rect.width() * 0.14;
     let total = size * 2.0 + gap;
-    let origin = egui::pos2(
-        rect.center().x - total / 2.0,
-        rect.center().y - total / 2.0,
-    );
+    let origin = egui::pos2(rect.center().x - total / 2.0, rect.center().y - total / 2.0);
     let stroke = egui::Stroke::new(1.4, color);
     for row in 0..2 {
         for column in 0..2 {

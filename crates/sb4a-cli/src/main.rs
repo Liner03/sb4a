@@ -473,7 +473,7 @@ Hotspot sharing:
 
 Per-app routing:
   apps status               print the app filter as JSON
-  apps set                  read {\"mode\",\"packages\"} from stdin and apply
+  apps set                  read {\"mode\":\"…\",\"packages\":[…]} from stdin and apply
 
 Run `sb4a help <group>` for one group.
 ";
@@ -573,11 +573,13 @@ sb4a apps
 `apps status` prints {\"mode\",\"packages\"}.
 `apps set` reads {\"mode\":\"off|allow|exclude\",\"packages\":[...]} from stdin.
 `allow` sends only the listed apps through the core; `exclude` lets them
-bypass it. `allow` requires at least one package. A running core restarts so
-the TUN UID rules take effect; after installing or removing an app, save again
-or restart the core to refresh the resolved UIDs. Excluded apps still use the
-config DNS because the system DNS is hijacked globally; only their connections
-bypass the core.
+bypass it. `allow` requires at least one package and fails closed when no
+selected package resolves to a UID. The active config needs a TUN inbound with
+`auto_route: true`; otherwise the filter is saved but has no effect
+(`apps_no_tun`). A running core restarts so the TUN UID rules take effect;
+after installing or removing an app, save again or restart the core to refresh
+the resolved UIDs. Excluded apps still use the config DNS because the system
+DNS is hijacked globally; only their connections bypass the core.
 ";
 
 const HELP_SERVICE: &str = "\
@@ -2552,15 +2554,26 @@ fn apps_set(runtime: &Runtime) -> Result<(), Code> {
     if was_running {
         Supervisor::stop(runtime)?;
     }
-    sb4a_core::apps::save(runtime, &settings)?;
+    if let Err(code) = sb4a_core::apps::save(runtime, &settings) {
+        if was_running {
+            if let Err(restore) = start_locked(runtime, guard) {
+                runtime.record_event("apps_restore_failed");
+                return Err(restore);
+            }
+        }
+        return Err(code);
+    }
     if was_running {
         if let Err(code) = start_locked(runtime, guard) {
             let _ = sb4a_core::apps::save(runtime, &previous);
-            if let Ok(guard) = runtime.lock() {
-                if let Err(restore) = start_locked(runtime, guard) {
-                    runtime.record_event("apps_restore_failed");
-                    return Err(restore);
+            match runtime.lock() {
+                Ok(guard) => {
+                    if let Err(restore) = start_locked(runtime, guard) {
+                        runtime.record_event("apps_restore_failed");
+                        return Err(restore);
+                    }
                 }
+                Err(_) => runtime.record_event("apps_restore_failed"),
             }
             return Err(code);
         }

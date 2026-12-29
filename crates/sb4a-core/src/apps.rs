@@ -151,17 +151,38 @@ pub fn valid_package(name: &str) -> bool {
 /// Add the stored filter to every TUN inbound of the effective config.
 pub fn apply(runtime: &Runtime, config: &mut Value) {
     let settings = load(runtime);
-    if settings.mode == Mode::Off || settings.packages.is_empty() {
+    if settings.mode == Mode::Off {
         return;
     }
-    let resolved = resolve(&settings.packages);
+    let resolved = if settings.packages.is_empty() {
+        Vec::new()
+    } else {
+        resolve(&settings.packages)
+    };
     if resolved.is_empty() {
         runtime.record_event("apps_unresolved");
     }
     let Some(uids) = select_uids(settings.mode, resolved) else {
         return;
     };
+    if !has_routable_tun(config) {
+        runtime.record_event("apps_no_tun");
+        return;
+    }
     apply_uids(&settings.mode, &uids, config);
+}
+
+/// sing-tun only installs UID rules when a TUN inbound has `auto_route: true`.
+fn has_routable_tun(config: &Value) -> bool {
+    config
+        .get("inbounds")
+        .and_then(Value::as_array)
+        .is_some_and(|inbounds| {
+            inbounds.iter().any(|inbound| {
+                inbound.get("type").and_then(Value::as_str) == Some("tun")
+                    && inbound.get("auto_route").and_then(Value::as_bool) == Some(true)
+            })
+        })
 }
 
 /// Allow mode fails closed when nothing resolves: without an `include_uid`
@@ -263,7 +284,7 @@ fn android_users() -> Vec<u32> {
                         return None;
                     }
                     let user = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
-                    (user < 1000).then_some(user)
+                    (user <= (u32::MAX - UID_PER_USER) / UID_PER_USER).then_some(user)
                 })
                 .collect()
         })
@@ -338,20 +359,23 @@ mod tests {
 
     #[test]
     fn store_never_exceeds_the_load_limit() {
-        let long: Vec<String> = (0..400)
-            .map(|index| format!("com.example.app{index}.{}", "a".repeat(150)))
-            .collect();
-        let raw = serde_json::json!({"mode": "exclude", "packages": long}).to_string();
-        assert_eq!(parse(&raw).unwrap_err(), error::APPS_INVALID);
-
-        let mut packages = vec!["com.a.b".to_owned()];
-        packages.extend((0..511).map(|index| format!("com.example.app{index}")));
-        let raw = serde_json::json!({"mode": "exclude", "packages": packages}).to_string();
+        let names = |pad: usize| -> Vec<String> {
+            (0..MAX_PACKAGES)
+                .map(|index| format!("com.example.app{index}.{}", "a".repeat(pad)))
+                .collect()
+        };
+        let fits = names(80);
+        let raw = serde_json::json!({"mode": "exclude", "packages": fits}).to_string();
+        assert!(raw.len() <= MAX_STORE_BYTES as usize);
         let settings = parse(&raw).unwrap();
         let runtime = temp_runtime("boundary");
         save(&runtime, &settings).unwrap();
         assert_eq!(load(&runtime), settings);
         let _ = std::fs::remove_dir_all(runtime.root());
+
+        let too_long = names(130);
+        let raw = serde_json::json!({"mode": "exclude", "packages": too_long}).to_string();
+        assert_eq!(parse(&raw).unwrap_err(), error::APPS_INVALID);
     }
 
     #[test]
@@ -399,6 +423,44 @@ com.bad.huge 100000 0 /data/user/0/com.bad.huge default
         let mut scalar = json!({"inbounds": [{"type": "tun", "exclude_uid": 1000}]});
         apply_uids(&Mode::Exclude, &[10123], &mut scalar);
         assert_eq!(scalar["inbounds"][0]["exclude_uid"], json!([1000, 10123]));
+    }
+
+    #[test]
+    fn stored_allow_with_no_packages_fails_closed() {
+        let runtime = temp_runtime("allow-empty");
+        std::fs::write(
+            runtime.path(&["apps.json"]),
+            br#"{"schemaVersion":1,"mode":"allow","packages":[]}"#,
+        )
+        .unwrap();
+        let mut config = json!({"inbounds": [{"type": "tun", "auto_route": true}]});
+        apply(&runtime, &mut config);
+        assert_eq!(config["inbounds"][0]["include_uid"], json!([NOBODY_UID]));
+        assert_eq!(config["inbounds"][0].get("exclude_uid"), None);
+        let _ = std::fs::remove_dir_all(runtime.root());
+    }
+
+    #[test]
+    fn apply_without_a_routable_tun_is_a_noop() {
+        let runtime = temp_runtime("no-tun");
+        save(
+            &runtime,
+            &Settings {
+                mode: Mode::Exclude,
+                packages: vec!["com.sankuai.meituan".to_owned()],
+            },
+        )
+        .unwrap();
+        let mut plain = json!({"inbounds": [{"type": "tun"}]});
+        apply(&runtime, &mut plain);
+        assert_eq!(plain, json!({"inbounds": [{"type": "tun"}]}));
+        let mut no_auto_route = json!({"inbounds": [{"type": "tun", "auto_route": false}]});
+        apply(&runtime, &mut no_auto_route);
+        assert_eq!(
+            no_auto_route,
+            json!({"inbounds": [{"type": "tun", "auto_route": false}]})
+        );
+        let _ = std::fs::remove_dir_all(runtime.root());
     }
 
     #[test]

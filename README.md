@@ -323,8 +323,9 @@ revision 前 12 位，同一份配置重复导出会覆盖同一个文件；`con
   如果它的 CDN 域名不在 `geosite:cn` 里，仍会被 remote DNS 解析成代理出口附近的
   IP，然后由 App 直连——媒体加载问题可能依旧存在。
 - `allow` 模式至少需要一个包名；解析不到任何 UID 时按 fail-closed 处理（没有 App
-  经过核心），`exclude` 模式解析不到时保持全量经过核心，并记录 `apps_unresolved`
-  事件。
+  经过核心）。`exclude` 模式解析不到时保持全量经过核心。两种情况都会记录
+  `apps_unresolved` 事件；当前配置没有 `auto_route: true` 的 TUN 入站时不会注入 UID
+  规则，并记录 `apps_no_tun`。
 - `apps.json` 上限 64 KiB；包名在 `packages.list` 里找不到时跳过。
 
 App 设置页的「应用分流」页列出本机已安装应用（含系统应用，可搜索），选择模式与
