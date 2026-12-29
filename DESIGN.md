@@ -174,10 +174,10 @@ The previous FlClash-derived card dashboard and the earlier flat Material 3 stac
 **Character:** native and quiet. The Latin figures carry the dashboard; Chinese titles are slightly thickened rather than smeared. No display face, no all-caps kicker, no letter-spaced eyebrow.
 
 ### Hierarchy
-- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志 / Tailscale / 出口节点 / 设备名称.
+- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 应用分流 / 日志 / Tailscale / 出口节点 / 设备名称.
 - **Headline** (28 px, bold): the current profile name in the status card.
 - **Figure** (24 px, bold): upload/download rates in the traffic card.
-- **Section** (14 px, semibold): 连接 / Tailscale / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员 / 登录.
+- **Section** (14 px, semibold): 连接 / Tailscale / 分流 / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员 / 登录.
 - **Row title** (15 px, semibold): the first line of every list row.
 - **Body** (13 px): explanations, form notes, log empty states.
 - **Supporting** (12 px): row subtitles, units, totals, segment labels, status bar labels.
@@ -208,9 +208,10 @@ The 配置 destination is a segmented root. A 48 dp segmented control sits under
 - 订阅: an optional 48 dp 更新全部订阅 button, a section header, then one grouped list of 72 dp subscription rows. The app bar plus opens 添加订阅.
 - 节点: a 48 dp 开始测速 button when no delays are loaded, a 48 dp expandable 代理组 · N header carrying 显示全部 / 收起, three 72 dp group rows by default, then the concrete node list at 64 dp per row. Expansion happens in place and the header control never moves. The app bar refresh re-tests latency; entry does not.
 
-Settings is four grouped sections:
+Settings is five grouped sections:
 - 连接: a 72 dp 开机自启 switch row, a 72 dp 热点共享 switch row, and, when sharing is on and the core is connected, a 72 dp 重新应用共享规则 action row.
 - Tailscale: a 64 dp Tailscale row with a live state summary and a chevron; opens the Tailscale page.
+- 分流: a 64 dp 应用分流 row with the saved mode/package summary; opens the per-app routing page.
 - 维护: 64 dp 规则集 and 日志 rows.
 - 关于: a 72 dp sb4a version row.
 
@@ -220,6 +221,7 @@ Sub-pages:
 - 添加订阅: a 316 dp form card with two 52 dp fields and a 粘贴链接 / 保存并更新 pair.
 - 代理组: an 84 dp header, a fixed search/controls block, a 成员 section, then an internally scrolling grouped list of 64 dp member rows.
 - 规则集: a 48 dp 更新全部规则集 button, a section header, and one grouped list of 64 dp ruleset rows.
+- 应用分流: 模式 chips (关闭 / 仅所选 / 排除所选), a 保存 button and note, a search field, and one grouped list of 64 dp app rows (label + package + checkbox); warning banners for an unsupported config or unresolved packages.
 - 日志: a full-height surface with a 最近 300 行 header and an internally scrolling mono list.
 - Tailscale: a 128 dp endpoint card, login note and primary button when authentication is needed, a grouped 56 dp info list with the 设备名称 and 出口节点 links, and a 退出 Tailscale 登录 danger action.
 - 出口节点: a 端点 · tag note and one grouped list of 64 dp rows: 不使用出口节点 plus every exit-node-capable peer, with a 当前 pill or radio outline.
@@ -250,8 +252,8 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### App Bar
 - 64 dp row inside the page margin. Title at 22 px semibold.
 - A 48 dp back target on sub-pages; no filled disc at rest. A 48 dp action target (refresh or plus) on the right; no filled disc at rest, 20 dp state-layer circle on press/hover.
-- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志 / Tailscale / 出口节点 / 设备名称.
-- Actions: 配置/订阅 add; 配置/节点 refresh; 日志 refresh; 规则集 refresh. 概览 and 设置 have no action (status is pushed every second), and neither do import, group, subscription detail and add, Tailscale, 出口节点 and 设备名称.
+- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 应用分流 / 日志 / Tailscale / 出口节点 / 设备名称.
+- Actions: 配置/订阅 add; 配置/节点 refresh; 日志 refresh; 规则集 refresh; 应用分流 refresh. 概览 and 设置 have no action (status is pushed every second), and neither do import, group, subscription detail and add, Tailscale, 出口节点 and 设备名称.
 - Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too).
 
 ### Status Card

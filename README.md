@@ -278,7 +278,7 @@ App。它不复制核心逻辑：启动时通过一次 `su` 拉起常驻的 `sb4
 NDJSON 在 stdin/stdout 上每秒接收状态、按 argv 执行同一二进制（不经过 shell），
 App 关闭即退出。界面只负责状态、启动/停止/重启、配置切换、
 节点选择与订阅管理、从剪贴板或文件导入、导出配置、出口 IP、节点延迟、开机自启开关、
-规则集状态与更新、流量、核心内存和日志。PID 和配置 revision 不展示。绿色是
+规则集状态与更新、按 App 分流、流量、核心内存和日志。PID 和配置 revision 不展示。绿色是
 sb4a 的品牌色，按 Material 3 的 primary / primary-container 角色使用。
 
 ```sh
@@ -329,9 +329,12 @@ revision 前 12 位，同一份配置重复导出会覆盖同一个文件；`con
 - `apps.json` 上限 64 KiB；包名在 `packages.list` 里找不到时跳过。
 
 App 设置页的「应用分流」页列出本机已安装应用（含系统应用，可搜索），选择模式与
-应用后保存，对应 `sb4a apps set`。`apps status` 额外返回 `applicable`：当前配置
-没有开启 `auto_route` 的 TUN 入站时为 `false`，设置页摘要与应用分流页会据此提示
-「当前配置不支持」。
+应用后保存，对应 `sb4a apps set`。`apps status` 额外返回 `applicable`（当前配置
+是否有开启 `auto_route` 的 TUN 入站）和 `resolved`（所选包名在 `packages.list`
+里匹配到的个数）。`applicable=false` 时设置页摘要与应用分流页提示「当前配置不支持」；
+`resolved` 少于所选数时页面警告有应用未匹配到 UID；`仅所选` 没有已安装应用时
+禁用保存。保存失败会保留错误提示并显示在设置页；恢复旧设置也失败时 CLI 返回
+`apps_restore_failed`。
 
 ## 热点共享（透明转发）
 
@@ -679,8 +682,8 @@ bash scripts/test-integration.sh   # 端到端（假 core）
 `status` 会校验记录里的 PID 是否真的还活着。被 `SIGKILL` 的 supervisor
 会留下陈旧的 `connected`，`status` 读到这样的记录会当场修正并写回磁盘。
 
-错误码共 61 个，都是稳定的短字符串（如 `config_invalid`、
-`ruleset_fetch_failed`、`share_routing_failed`、`dns_routing_failed`、`revision_conflict`）。错误码绝不携带原始文本或
+错误码共 68 个，都是稳定的短字符串（如 `config_invalid`、
+`ruleset_fetch_failed`、`share_routing_failed`、`apps_restore_failed`、`dns_routing_failed`、`revision_conflict`）。错误码绝不携带原始文本或
 凭据——核心的真实报错在 `runtime/check.log` 和 `runtime/core.log` 里。
 
 ---
@@ -704,6 +707,8 @@ bash scripts/test-integration.sh   # 端到端（假 core）
 - 热点共享：在当前运行配置上追加 TPROXY 入站和防火墙 / policy routing，热点设备
   无需设置代理，TCP / UDP（局域网 DNS 直连，公网 DNS 劫持）透明分流；IPv4 必须，
   IPv6 为 best-effort
+- 按 App 分流：关闭 / 仅所选 / 排除所选，设置存 `apps.json`；核心启动时解析为 UID
+  并注入 TUN，由 sing-tun 生成内核 UID 路由规则
 - 配置回滚
 - 开机自启（真实重启验证过）
 

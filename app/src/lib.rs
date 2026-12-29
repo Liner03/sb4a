@@ -535,6 +535,8 @@ struct AppFilter {
     packages: Vec<String>,
     #[serde(default)]
     applicable: Option<bool>,
+    #[serde(default)]
+    resolved: Option<usize>,
 }
 
 fn parse_app_filter(stdout: &str) -> Result<AppFilter, String> {
@@ -1724,6 +1726,9 @@ impl Sb4aApp {
                         "core_start_failed" | "startup_timeout" => {
                             "核心启动失败，已尝试恢复原设置".to_owned()
                         }
+                        "apps_restore_failed" => {
+                            "核心启动失败，原设置也未能恢复，请检查日志".to_owned()
+                        }
                         _ => unknown_error_text(&code, "应用分流保存失败"),
                     });
                 }
@@ -2750,7 +2755,8 @@ impl Sb4aApp {
                 self.show_tailscale = false;
                 self.show_tailscale_exit = None;
                 self.show_tailscale_name = None;
-                self.apps_error = None;
+                // Keep a failed save visible until the next save; the root
+                // Settings page shows apps_error as a banner.
                 self.apps_notice = None;
                 self.apps_query.clear();
                 self.reload_installed_apps();
@@ -2964,7 +2970,6 @@ impl Sb4aApp {
                     self.clear_import();
                 } else if self.show_apps {
                     self.show_apps = false;
-                    self.apps_error = None;
                     self.apps_notice = None;
                 } else if self.show_rulesets {
                     self.show_rulesets = false;
@@ -3634,11 +3639,18 @@ impl App for Sb4aApp {
                                 } else {
                                     let share_on =
                                         share.as_ref().is_some_and(|share| share.enabled);
-                                    let banner_error = share_error.as_deref().or(error.as_deref());
+                                    let banner_error = share_error
+                                        .as_deref()
+                                        .or(apps_error.as_deref())
+                                        .or(error.as_deref());
                                     let banner_notice =
                                         share_notice.as_deref().or(notice.as_deref());
-                                    let apps_summary =
-                                        apps_summary_text(apps_saved.as_ref(), apps_loading);
+                                    let apps_summary = apps_summary_text(
+                                        apps_saved.as_ref(),
+                                        apps_loading,
+                                        core_known,
+                                        core_running,
+                                    );
                                     settings_page(
                                         ui,
                                         &p,
@@ -6288,7 +6300,12 @@ fn draw_tailscale_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::
     }
 }
 
-fn apps_summary_text(filter: Option<&AppFilter>, loading: bool) -> String {
+fn apps_summary_text(
+    filter: Option<&AppFilter>,
+    loading: bool,
+    core_known: bool,
+    core_running: bool,
+) -> String {
     let Some(filter) = filter else {
         return if loading {
             "正在读取…".to_owned()
@@ -6303,6 +6320,8 @@ fn apps_summary_text(filter: Option<&AppFilter>, loading: bool) -> String {
     };
     if filter.applicable == Some(false) {
         text.push_str(" · 当前配置不支持");
+    } else if filter.mode != "off" && core_known && !core_running {
+        text.push_str(" · 核心未运行");
     }
     text
 }
@@ -6366,6 +6385,29 @@ fn apps_page(
             "当前配置没有开启 auto_route 的 TUN 入站，应用分流不会生效。",
         );
     }
+    if let Some(filter) = saved {
+        if filter.mode != "off" && !filter.packages.is_empty() {
+            let resolved = filter.resolved.unwrap_or(filter.packages.len());
+            if resolved == 0 {
+                ui.add_space(8.0);
+                warn_banner(
+                    ui,
+                    p,
+                    "所选应用都没有匹配到 UID（未安装或不在 packages.list），分流不会按预期生效。",
+                );
+            } else if resolved < filter.packages.len() {
+                ui.add_space(8.0);
+                warn_banner(
+                    ui,
+                    p,
+                    &format!(
+                        "有 {} 个所选应用未匹配到 UID，可能未安装。",
+                        filter.packages.len() - resolved
+                    ),
+                );
+            }
+        }
+    }
     ui.add_space(10.0);
     let dirty = saved.is_some_and(|saved| {
         saved.mode != mode
@@ -6375,8 +6417,17 @@ fn apps_page(
                 .iter()
                 .any(|package| !selected.contains(package))
     });
+    let installed_loaded = installed.is_some();
+    let installed_slice = installed.unwrap_or(&[]);
     let allow_empty = mode == "allow" && selected.is_empty();
-    let can_save = interactive && saved.is_some() && !allow_empty;
+    let allow_uninstalled = mode == "allow"
+        && installed_loaded
+        && installed_error.is_none()
+        && !selected.is_empty()
+        && !selected
+            .iter()
+            .any(|package| installed_slice.iter().any(|app| &app.package == package));
+    let can_save = interactive && saved.is_some() && !allow_empty && !allow_uninstalled;
     if full_button(
         ui,
         p,
@@ -6392,6 +6443,8 @@ fn apps_page(
     ui.add_space(4.0);
     let note = if allow_empty {
         "仅所选至少需要选择一个应用。"
+    } else if allow_uninstalled {
+        "仅所选至少需要选择一个已安装的应用。"
     } else if dirty {
         "有未保存的更改。保存会重启正在运行的核心。"
     } else {
@@ -6408,8 +6461,6 @@ fn apps_page(
         error_banner(ui, p, err);
         ui.add_space(12.0);
     }
-    let installed_loaded = installed.is_some();
-    let installed_slice = installed.unwrap_or(&[]);
     // Only synthesize rows for saved packages when the installed list is
     // trustworthy; a failed scan would mislabel every app as uninstalled.
     let mut stale: Vec<InstalledApp> = Vec::new();

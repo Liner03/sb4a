@@ -237,12 +237,19 @@ fn apply_uids(mode: &Mode, uids: &[u32], config: &mut Value) {
 
 /// Resolve package names to UIDs for every Android user on this device.
 pub fn resolve(packages: &[String]) -> Vec<u32> {
-    let list = std::fs::read_to_string(PACKAGES_LIST).unwrap_or_default();
-    resolve_from(packages, &list, &android_users())
+    resolution(packages).1
 }
 
-fn resolve_from(packages: &[String], list: &str, users: &[u32]) -> Vec<u32> {
+/// Resolve package names to `(matched package count, UIDs)`. The count tells
+/// the CLI/UI how many selected packages actually exist in packages.list.
+pub fn resolution(packages: &[String]) -> (usize, Vec<u32>) {
+    let list = std::fs::read_to_string(PACKAGES_LIST).unwrap_or_default();
+    resolve_parts(packages, &list, &android_users())
+}
+
+fn resolve_parts(packages: &[String], list: &str, users: &[u32]) -> (usize, Vec<u32>) {
     let wanted: BTreeSet<&str> = packages.iter().map(String::as_str).collect();
+    let mut matched: Vec<&str> = Vec::new();
     let mut app_ids: Vec<u32> = Vec::new();
     for line in list.lines() {
         let mut fields = line.split_whitespace();
@@ -258,6 +265,9 @@ fn resolve_from(packages: &[String], list: &str, users: &[u32]) -> Vec<u32> {
         if app_id == 0 || app_id >= UID_PER_USER {
             continue;
         }
+        if !matched.contains(&name) {
+            matched.push(name);
+        }
         if !app_ids.contains(&app_id) {
             app_ids.push(app_id);
         }
@@ -272,7 +282,7 @@ fn resolve_from(packages: &[String], list: &str, users: &[u32]) -> Vec<u32> {
         }
     }
     uids.sort_unstable();
-    uids
+    (matched.len(), uids)
 }
 
 fn android_users() -> Vec<u32> {
@@ -364,16 +374,16 @@ mod tests {
                 .map(|index| format!("com.example.app{index}.{}", "a".repeat(pad)))
                 .collect()
         };
-        let fits = names(80);
+        let fits = names(106);
         let raw = serde_json::json!({"mode": "exclude", "packages": fits}).to_string();
-        assert!(raw.len() <= MAX_STORE_BYTES as usize);
+        assert!(raw.len() > 60_000 && raw.len() <= MAX_STORE_BYTES as usize);
         let settings = parse(&raw).unwrap();
         let runtime = temp_runtime("boundary");
         save(&runtime, &settings).unwrap();
         assert_eq!(load(&runtime), settings);
         let _ = std::fs::remove_dir_all(runtime.root());
 
-        let too_long = names(130);
+        let too_long = names(108);
         let raw = serde_json::json!({"mode": "exclude", "packages": too_long}).to_string();
         assert_eq!(parse(&raw).unwrap_err(), error::APPS_INVALID);
     }
@@ -394,10 +404,11 @@ com.bad.huge 100000 0 /data/user/0/com.bad.huge default
             "com.bad.huge".to_owned(),
         ];
         assert_eq!(
-            resolve_from(&packages, list, &[0, 10]),
+            resolve_parts(&packages, list, &[0, 10]).1,
             vec![10123, 10124, 10 * 100_000 + 10123, 10 * 100_000 + 10124]
         );
-        assert_eq!(resolve_from(&packages, list, &[0]), vec![10123, 10124]);
+        assert_eq!(resolve_parts(&packages, list, &[0]).1, vec![10123, 10124]);
+        assert_eq!(resolve_parts(&packages, list, &[0]).0, 2);
     }
 
     #[test]
@@ -461,6 +472,11 @@ com.bad.huge 100000 0 /data/user/0/com.bad.huge default
             json!({"inbounds": [{"type": "tun", "auto_route": false}]})
         );
         let _ = std::fs::remove_dir_all(runtime.root());
+        assert!(has_routable_tun(
+            &json!({"inbounds": [{"type": "tun", "auto_route": true}]})
+        ));
+        assert!(!has_routable_tun(&plain));
+        assert!(!has_routable_tun(&no_auto_route));
     }
 
     #[test]

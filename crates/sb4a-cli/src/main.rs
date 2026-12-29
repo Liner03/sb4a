@@ -570,9 +570,10 @@ sb4a apps
   apps status
   apps set
 
-`apps status` prints {\"mode\",\"packages\",\"applicable\"}; `applicable` is
-false when the active config has no TUN inbound with `auto_route: true`, in
-which case the saved filter has no effect.
+`apps status` prints {\"mode\",\"packages\",\"applicable\",\"resolved\"};
+`applicable` is false when the active config has no TUN inbound with
+`auto_route: true`, in which case the saved filter has no effect; `resolved`
+is how many selected packages resolve to a UID in packages.list.
 `apps set` reads {\"mode\":\"off|allow|exclude\",\"packages\":[...]} from stdin.
 `allow` sends only the listed apps through the core; `exclude` lets them
 bypass it. `allow` requires at least one package and fails closed when no
@@ -2550,10 +2551,12 @@ fn apps_payload(runtime: &Runtime, settings: &sb4a_core::apps::Settings) -> serd
         .ok()
         .and_then(|(_, snapshot)| snapshot)
         .is_some_and(|snapshot| sb4a_core::apps::has_routable_tun(&snapshot.config));
+    let (resolved, _) = sb4a_core::apps::resolution(&settings.packages);
     serde_json::json!({
         "mode": settings.mode,
         "packages": settings.packages,
         "applicable": applicable,
+        "resolved": resolved,
     })
 }
 
@@ -2573,25 +2576,25 @@ fn apps_set(runtime: &Runtime) -> Result<(), Code> {
         Supervisor::stop(runtime)?;
     }
     if let Err(code) = sb4a_core::apps::save(runtime, &settings) {
-        if was_running {
-            if let Err(restore) = start_locked(runtime, guard) {
-                runtime.record_event("apps_restore_failed");
-                return Err(restore);
-            }
+        if was_running && start_locked(runtime, guard).is_err() {
+            runtime.record_event("apps_restore_failed");
+            return Err(error::APPS_RESTORE_FAILED);
         }
         return Err(code);
     }
     if was_running {
         if let Err(code) = start_locked(runtime, guard) {
-            let _ = sb4a_core::apps::save(runtime, &previous);
-            match runtime.lock() {
-                Ok(guard) => {
-                    if let Err(restore) = start_locked(runtime, guard) {
-                        runtime.record_event("apps_restore_failed");
-                        return Err(restore);
-                    }
-                }
-                Err(_) => runtime.record_event("apps_restore_failed"),
+            // The failed start consumed the lock; reacquire before touching
+            // apps.json so a concurrent save cannot be overwritten.
+            let Ok(guard) = runtime.lock() else {
+                runtime.record_event("apps_restore_failed");
+                return Err(error::APPS_RESTORE_FAILED);
+            };
+            if sb4a_core::apps::save(runtime, &previous).is_err()
+                || start_locked(runtime, guard).is_err()
+            {
+                runtime.record_event("apps_restore_failed");
+                return Err(error::APPS_RESTORE_FAILED);
             }
             return Err(code);
         }
