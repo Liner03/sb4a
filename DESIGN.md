@@ -255,7 +255,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 - A 48 dp back target on sub-pages; no filled disc at rest. A 48 dp action target (refresh or plus) on the right; no filled disc at rest, 20 dp state-layer circle on press/hover. 选择应用 adds a 48 dp text action 清空 (14 px semibold, on-surface-variant, 40 dp pill state layer, 56 dp minimum width) to the left of refresh.
 - Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 应用分流 / 选择应用 / 日志 / Tailscale / 出口节点 / 设备名称.
 - Actions: 配置/订阅 add; 配置/节点 refresh; 日志 refresh; 规则集 refresh; 应用分流 refresh; 选择应用 清空 + refresh. 概览 and 设置 have no action (status is pushed every second), and neither do import, group, subscription detail and add, Tailscale, 出口节点 and 设备名称.
-- Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too).
+- Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too). When a text field has focus, the first back only closes the keyboard.
 
 ### Status Card
 - 184 dp, 20 dp padding, surface-container, 20 dp radius.

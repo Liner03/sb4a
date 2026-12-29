@@ -85,7 +85,8 @@ JSON it prints. The module and the CLI stay the source of truth.
   状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
   日志 page. 关于 shows the app version and license. The logs open as a
   second-level page with a back button and the Android system back action; on a
-  root page the system back action exits the app. The ruleset page lists what
+  root page the system back action exits the app. A focused text field takes the
+  first back to close the keyboard. The ruleset page lists what
   the current config references — tag, source and size, with 已缓存 / 远程 /
   未缓存 — from `sb4a ruleset status`, and its 更新全部规则集 button runs
   `sb4a ruleset update`; a running core keeps the old files until it restarts,

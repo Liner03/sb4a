@@ -933,6 +933,7 @@ struct Sb4aApp {
     queued_action: Option<UiAction>,
     toast: Option<String>,
     toast_at: Instant,
+    toast_seq: u64,
     status: Option<State>,
     core_mem: Option<CoreMem>,
     autostart: bool,
@@ -1051,6 +1052,7 @@ impl Sb4aApp {
             queued_action: None,
             toast: None,
             toast_at: Instant::now(),
+            toast_seq: 0,
             status: None,
             core_mem: None,
             autostart: false,
@@ -2227,6 +2229,7 @@ impl Sb4aApp {
     fn show_toast(&mut self, text: impl Into<String>) {
         self.toast = Some(text.into());
         self.toast_at = Instant::now();
+        self.toast_seq = self.toast_seq.wrapping_add(1);
     }
 
     fn haptic(&self, kind: Haptic) {
@@ -3142,6 +3145,9 @@ impl App for Sb4aApp {
         if ui.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
             if egui::containers::Popup::is_any_open(ui.ctx()) {
                 egui::containers::Popup::close_all(ui.ctx());
+            } else if ui.ctx().text_edit_focused() {
+                // First back closes the keyboard instead of leaving the page.
+                ui.ctx().memory_mut(|mem| mem.stop_text_input());
             } else if self.sub_page_open() {
                 self.do_action(ui.ctx(), UiAction::Back, false);
             } else {
@@ -3893,7 +3899,8 @@ impl App for Sb4aApp {
                 let bg = with_alpha(p.on_page, (alpha * 255.0).round() as u8);
                 let fg = with_alpha(p.page, (alpha * 255.0).round() as u8);
                 let text = self.toast.as_deref().unwrap_or_default();
-                egui::Area::new(egui::Id::unique("sb4a-toast"))
+                let toast_seq = self.toast_seq;
+                egui::Area::new(egui::Id::new(("sb4a-toast", toast_seq)))
                     .interactable(false)
                     .anchor(
                         egui::Align2::CENTER_BOTTOM,
