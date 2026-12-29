@@ -517,6 +517,8 @@ fn clipboard_text(app: &AndroidApp) -> Result<String, String> {
     }
 }
 
+const OWN_PACKAGE: &str = "cc.lin.sb4a";
+
 #[derive(Clone)]
 struct InstalledApp {
     package: String,
@@ -630,6 +632,9 @@ fn installed_apps(app: &AndroidApp) -> Result<Vec<InstalledApp>, String> {
     std::mem::forget(activity);
     match result {
         Ok(mut apps) => {
+            // `android` is a framework package name; apps set rejects names
+            // without a dot, so leave such rows out of the picker.
+            apps.retain(|app| app.package.contains('.'));
             apps.sort_by_cached_key(|app| {
                 (app.system, app.label.to_lowercase(), app.package.clone())
             });
@@ -6419,10 +6424,14 @@ fn apps_page(
     });
     let installed_loaded = installed.is_some();
     let installed_slice = installed.unwrap_or(&[]);
+    let restricted = installed_error.is_none()
+        && installed_slice.len() == 1
+        && installed_slice[0].package == OWN_PACKAGE;
     let allow_empty = mode == "allow" && selected.is_empty();
     let allow_uninstalled = mode == "allow"
         && installed_loaded
         && installed_error.is_none()
+        && !restricted
         && !selected.is_empty()
         && !selected
             .iter()
@@ -6461,10 +6470,19 @@ fn apps_page(
         error_banner(ui, p, err);
         ui.add_space(12.0);
     }
+    if restricted {
+        warn_banner(
+            ui,
+            p,
+            "应用列表里只有 sb4a，可能被系统限制了读取应用列表权限（HyperOS / MIUI 里是「获取应用列表」）。请在系统设置中允许后点右上角刷新。",
+        );
+        ui.add_space(12.0);
+    }
     // Only synthesize rows for saved packages when the installed list is
-    // trustworthy; a failed scan would mislabel every app as uninstalled.
+    // trustworthy; a failed or restricted scan would mislabel every app as
+    // uninstalled.
     let mut stale: Vec<InstalledApp> = Vec::new();
-    if installed_error.is_none() {
+    if installed_error.is_none() && !restricted {
         let mut missing: Vec<String> = selected
             .iter()
             .filter(|package| !installed_slice.iter().any(|app| &app.package == *package))

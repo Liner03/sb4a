@@ -311,7 +311,9 @@ revision 前 12 位，同一份配置重复导出会覆盖同一个文件；`con
 实现走内核的 UID 策略路由，不做逐包过滤：核心启动时，supervisor 从
 `/data/system/packages.list` 把包名解析成各 Android 用户下的 UID，写进 TUN 入站的
 `include_uid` / `exclude_uid`；sing-box（sing-tun）据此生成按 UID 的 `ip rule`，
-被排除的 App 的连接不进入 TUN。匹配由内核完成，不增加常驻耗电；被排除的 App
+被排除的 App 的连接不进入 TUN。`allow` 的 `include_uid` 还会带上 UID 0（核心自身）：
+sing-tun 的 system / mixed 栈用核心的本地 TCP listener 终结连接，UID 0 被排除时
+SYN-ACK 会绕过 TUN，连接无法建立。匹配由内核完成，不增加常驻耗电；被排除的 App
 少了 TUN 往返，反而更省。前提是配置里有 `type: "tun"` 且 `auto_route: true`。
 
 几点限制：
@@ -327,6 +329,8 @@ revision 前 12 位，同一份配置重复导出会覆盖同一个文件；`con
   `apps_unresolved` 事件；当前配置没有 `auto_route: true` 的 TUN 入站时不会注入 UID
   规则，并记录 `apps_no_tun`。
 - `apps.json` 上限 64 KiB；包名在 `packages.list` 里找不到时跳过。
+- HyperOS / MIUI 默认可能拒绝 App 读取应用列表（「获取应用列表」权限），此时应用
+  列表里只有 sb4a 自己，页面会提示；在系统设置里允许后刷新即可。
 
 App 设置页的「应用分流」页列出本机已安装应用（含系统应用，可搜索），选择模式与
 应用后保存，对应 `sb4a apps set`。`apps status` 额外返回 `applicable`（当前配置

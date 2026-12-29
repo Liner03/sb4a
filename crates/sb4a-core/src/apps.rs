@@ -187,14 +187,24 @@ pub fn has_routable_tun(config: &Value) -> bool {
 
 /// Allow mode fails closed when nothing resolves: without an `include_uid`
 /// sing-tun routes every UID into the TUN, which is the opposite of "only the
-/// selected apps".
+/// selected apps". When something resolves it also includes UID 0: with the
+/// system/mixed stack sing-tun terminates TCP through a kernel listener owned
+/// by the root core, and its SYN-ACK from the TUN subnet would otherwise skip
+/// the `src 172.19.0.0/30 lookup tun` rule and never reach the app.
 fn select_uids(mode: Mode, resolved: Vec<u32>) -> Option<Vec<u32>> {
-    if !resolved.is_empty() {
-        return Some(resolved);
-    }
     match mode {
-        Mode::Allow => Some(vec![NOBODY_UID]),
-        Mode::Exclude | Mode::Off => None,
+        Mode::Allow => {
+            if resolved.is_empty() {
+                Some(vec![NOBODY_UID])
+            } else {
+                let mut uids = Vec::with_capacity(resolved.len() + 1);
+                uids.push(0);
+                uids.extend(resolved);
+                Some(uids)
+            }
+        }
+        Mode::Exclude => (!resolved.is_empty()).then_some(resolved),
+        Mode::Off => None,
     }
 }
 
@@ -481,7 +491,7 @@ com.bad.huge 100000 0 /data/user/0/com.bad.huge default
 
     #[test]
     fn allow_mode_fails_closed_when_nothing_resolves() {
-        assert_eq!(select_uids(Mode::Allow, vec![10123]), Some(vec![10123]));
+        assert_eq!(select_uids(Mode::Allow, vec![10123]), Some(vec![0, 10123]));
         assert_eq!(select_uids(Mode::Allow, Vec::new()), Some(vec![NOBODY_UID]));
         assert_eq!(select_uids(Mode::Exclude, Vec::new()), None);
         assert_eq!(select_uids(Mode::Exclude, vec![10123]), Some(vec![10123]));
@@ -494,6 +504,14 @@ com.bad.huge 100000 0 /data/user/0/com.bad.huge default
             &mut config,
         );
         assert_eq!(config["inbounds"][0]["include_uid"], json!([NOBODY_UID]));
+
+        let mut selected = json!({"inbounds": [{"type": "tun"}]});
+        apply_uids(
+            &Mode::Allow,
+            &select_uids(Mode::Allow, vec![10123]).unwrap(),
+            &mut selected,
+        );
+        assert_eq!(selected["inbounds"][0]["include_uid"], json!([0, 10123]));
     }
 
     #[test]

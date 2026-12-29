@@ -67,7 +67,9 @@ JSON it prints. The module and the CLI stay the source of truth.
   restarts a running core so the TUN UID rules take effect, and the page says
   to save again after installing or removing an app. When the active config has
   no TUN with `auto_route: true`, the page shows a warning banner that the
-  filter has no effect. The Tailscale section's
+  filter has no effect. HyperOS / MIUI may deny app-list access by default
+  (`获取应用列表`); the page then shows only sb4a with a warning banner until
+  the permission is granted and refreshed. The Tailscale section's
   状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
   日志 page. 关于 shows the app version and license. The logs open as a
   second-level page with a back button and the Android system back action; on a
