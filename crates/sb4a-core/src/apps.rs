@@ -162,13 +162,13 @@ pub fn apply(runtime: &Runtime, config: &mut Value) {
     if resolved.is_empty() {
         runtime.record_event("apps_unresolved");
     }
-    let Some(uids) = select_uids(settings.mode, resolved) else {
-        return;
-    };
     if !has_routable_tun(config) {
         runtime.record_event("apps_no_tun");
         return;
     }
+    let Some(uids) = select_uids(settings.mode, resolved) else {
+        return;
+    };
     apply_uids(&settings.mode, &uids, config);
 }
 
@@ -487,6 +487,25 @@ com.bad.huge 100000 0 /data/user/0/com.bad.huge default
         ));
         assert!(!has_routable_tun(&plain));
         assert!(!has_routable_tun(&no_auto_route));
+    }
+
+    #[test]
+    fn exclude_with_no_packages_still_reports_missing_tun() {
+        let runtime = temp_runtime("exclude-empty-no-tun");
+        save(
+            &runtime,
+            &Settings {
+                mode: Mode::Exclude,
+                packages: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut plain = json!({"inbounds": [{"type": "tun"}]});
+        apply(&runtime, &mut plain);
+        let codes: Vec<String> = runtime.events().into_iter().map(|e| e.code).collect();
+        assert!(codes.contains(&"apps_no_tun".to_owned()));
+        assert!(codes.contains(&"apps_unresolved".to_owned()));
+        let _ = std::fs::remove_dir_all(runtime.root());
     }
 
     #[test]

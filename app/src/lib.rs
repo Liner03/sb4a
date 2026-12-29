@@ -985,6 +985,7 @@ struct Sb4aApp {
     apps_system_tab: bool,
     apps_reset_scroll: bool,
     apps_error: Option<String>,
+    apps_error_sticky: bool,
     refresh_apps_next: bool,
     tailscale: Option<TailscaleStatus>,
     tailscale_error: Option<String>,
@@ -1104,6 +1105,7 @@ impl Sb4aApp {
             apps_system_tab: false,
             apps_reset_scroll: false,
             apps_error: None,
+            apps_error_sticky: false,
             refresh_apps_next: false,
             tailscale: None,
             tailscale_error: None,
@@ -1802,15 +1804,21 @@ impl Sb4aApp {
                                 self.apps_selected = filter.packages.iter().cloned().collect();
                             }
                             self.apps_saved = Some(filter);
-                            self.apps_error = None;
+                            if !self.apps_error_sticky {
+                                self.apps_error = None;
+                            }
                         }
-                        Err(err) => self.apps_error = Some(err),
+                        Err(err) => {
+                            self.apps_error = Some(err);
+                            self.apps_error_sticky = false;
+                        }
                     }
                 } else {
                     self.apps_error = Some(unknown_error_text(
                         &cli_error(&result),
                         "应用分流状态读取失败",
                     ));
+                    self.apps_error_sticky = false;
                 }
             }
             Pending::AppsSet => {
@@ -1821,10 +1829,12 @@ impl Sb4aApp {
                             self.apps_selected = filter.packages.iter().cloned().collect();
                             self.apps_saved = Some(filter);
                             self.apps_error = None;
+                            self.apps_error_sticky = false;
                             self.show_toast("应用分流已保存");
                         }
                         Err(err) => {
                             self.apps_error = Some(err);
+                            self.apps_error_sticky = true;
                         }
                     }
                     self.request_status();
@@ -1839,6 +1849,7 @@ impl Sb4aApp {
                         }
                         _ => unknown_error_text(&code, "应用分流保存失败"),
                     });
+                    self.apps_error_sticky = true;
                 }
             }
             Pending::TailscaleExit => {
@@ -2471,6 +2482,10 @@ impl Sb4aApp {
                     | UiAction::OpenRulesets
                     | UiAction::OpenApps
                     | UiAction::OpenAppSelect
+                    | UiAction::SetAppsMode(_)
+                    | UiAction::ToggleApp(_)
+                    | UiAction::SelectDomesticApps
+                    | UiAction::ClearAppSelection
                     | UiAction::ReadClipboard
                     | UiAction::ReadSubClipboard
                     | UiAction::ConfirmRemoveSub
@@ -2881,6 +2896,7 @@ impl Sb4aApp {
             UiAction::RefreshApps => {
                 if self.pending.is_none() {
                     self.apps_error = None;
+                    self.apps_error_sticky = false;
                     self.reload_installed_apps();
                     self.refresh_apps(ctx);
                 }
@@ -2896,6 +2912,7 @@ impl Sb4aApp {
             UiAction::SetAppsMode(mode) => {
                 self.apps_mode = mode;
                 self.apps_error = None;
+                self.apps_error_sticky = false;
             }
             UiAction::ToggleApp(package) => {
                 if !self.apps_selected.remove(&package) {
@@ -2906,6 +2923,7 @@ impl Sb4aApp {
                     self.apps_selected.insert(package);
                 }
                 self.apps_error = None;
+                self.apps_error_sticky = false;
             }
             UiAction::SelectDomesticApps => {
                 let mut packages: Vec<String> = self
@@ -2936,11 +2954,13 @@ impl Sb4aApp {
                 }
                 self.apps_selected.extend(packages);
                 self.apps_error = None;
+                self.apps_error_sticky = false;
                 self.show_toast(format!("已勾选 {added} 个国内应用"));
             }
             UiAction::ClearAppSelection => {
                 self.apps_selected.clear();
                 self.apps_error = None;
+                self.apps_error_sticky = false;
                 self.show_toast("已清空所选");
             }
             UiAction::SaveApps => {
@@ -2950,6 +2970,7 @@ impl Sb4aApp {
                     let input = serde_json::json!({ "mode": self.apps_mode, "packages": packages })
                         .to_string();
                     self.apps_error = None;
+                    self.apps_error_sticky = false;
                     self.spawn_with_input(
                         ctx,
                         Pending::AppsSet,
@@ -3208,7 +3229,7 @@ impl App for Sb4aApp {
         let show_logs = self.show_logs;
         let show_rulesets = self.show_rulesets;
         let show_apps = self.show_apps;
-        let show_app_select = self.show_app_select;
+        let show_app_select = show_apps && self.show_app_select;
         let show_import = self.show_import;
         let apps_installed = std::mem::take(&mut self.apps_installed);
         let apps_installed_error = self.apps_installed_error.clone();
