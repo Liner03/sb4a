@@ -221,7 +221,7 @@ Sub-pages:
 - 添加订阅: a 316 dp form card with two 52 dp fields and a 粘贴链接 / 保存并更新 pair.
 - 代理组: an 84 dp header, a fixed search/controls block, a 成员 section, then an internally scrolling grouped list of 64 dp member rows.
 - 规则集: a 48 dp 更新全部规则集 button, a section header, and one grouped list of 64 dp ruleset rows.
-- 应用分流: 模式 chips (关闭 / 仅所选 / 排除所选), a 保存 button and note, a search field, and one grouped list of 64 dp app rows (label + package + checkbox); warning banners for an unsupported config or unresolved packages.
+- 应用分流: 模式 chips (关闭 / 仅所选 / 排除所选), a 排除国内应用 preset chip, a 保存 button and note, 用户应用 / 系统内置 tabs with counts, a search field, and one grouped list of 64 dp app rows (label + package + checkbox); warning banners for an unsupported config or unresolved packages.
 - 日志: a full-height surface with a 最近 300 行 header and an internally scrolling mono list.
 - Tailscale: a 128 dp endpoint card, login note and primary button when authentication is needed, a grouped 56 dp info list with the 设备名称 and 出口节点 links, and a 退出 Tailscale 登录 danger action.
 - 出口节点: a 端点 · tag note and one grouped list of 64 dp rows: 不使用出口节点 plus every exit-node-capable peer, with a 当前 pill or radio outline.

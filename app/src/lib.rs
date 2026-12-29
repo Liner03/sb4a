@@ -529,6 +529,105 @@ struct InstalledApp {
     search: String,
 }
 
+/// Heuristic for the 排除国内应用 preset: apps with a Chinese label or a
+/// known Chinese package prefix, minus foreign vendors whose labels are
+/// localized on zh-CN.
+fn is_domestic_app(app: &InstalledApp) -> bool {
+    const FOREIGN_PREFIXES: &[&str] = &[
+        "com.google.",
+        "com.android.",
+        "com.microsoft.",
+        "com.samsung.",
+        "com.apple.",
+        "com.sony.",
+        "com.sec.",
+        "com.amazon.",
+        "com.spotify.",
+        "com.netflix.",
+        "com.facebook.",
+        "com.instagram.",
+        "com.whatsapp",
+        "com.twitter.",
+        "com.linkedin.",
+        "com.reddit.",
+        "com.pinterest.",
+        "com.snapchat.",
+        "com.airbnb.",
+        "com.uber",
+        "com.booking.",
+        "com.tripadvisor.",
+        "com.ebay.",
+        "com.dropbox.",
+        "com.adobe.",
+        "com.duolingo.",
+        "com.zhiliaoapp",
+        "com.termux",
+        "com.tailscale.",
+        "com.github.",
+        "org.telegram.",
+        "com.discord.",
+        "com.valvesoftware.",
+        "com.binance.",
+        "io.metamask",
+        "org.mozilla.",
+        "com.brave.",
+        "com.vivaldi.",
+        "com.opera.",
+        "com.paypal.",
+    ];
+    const DOMESTIC_PREFIXES: &[&str] = &[
+        "cn.",
+        "com.tencent.",
+        "com.taobao.",
+        "com.tmall.",
+        "com.alibaba.",
+        "com.eg.android.AlipayGphone",
+        "com.sankuai.",
+        "me.ele",
+        "com.jingdong.",
+        "com.xunmeng.",
+        "com.ss.android.",
+        "com.baidu.",
+        "com.netease.",
+        "com.sina.",
+        "com.zhihu.",
+        "com.autonavi.",
+        "com.didiglobal.",
+        "com.ctrip.",
+        "com.qiyi.",
+        "com.youku.",
+        "com.kuaishou.",
+        "com.bytedance.",
+        "com.unionpay.",
+        "com.icbc.",
+        "cmb.",
+        "tv.danmaku.",
+        "com.wudaokou.",
+        "com.dianping.",
+        "com.coolapk.",
+        "com.xiaomi.",
+        "com.miui.",
+    ];
+    if app.stale {
+        return false;
+    }
+    let package = app.package.as_str();
+    if FOREIGN_PREFIXES
+        .iter()
+        .any(|prefix| package.starts_with(prefix))
+    {
+        return false;
+    }
+    app.label.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+        )
+    }) || DOMESTIC_PREFIXES
+        .iter()
+        .any(|prefix| package.starts_with(prefix))
+}
+
 #[derive(Clone, Default, Deserialize)]
 struct AppFilter {
     #[serde(default)]
@@ -881,6 +980,7 @@ struct Sb4aApp {
     apps_mode: String,
     apps_selected: HashSet<String>,
     apps_query: String,
+    apps_system_tab: bool,
     apps_error: Option<String>,
     apps_notice: Option<String>,
     refresh_apps_next: bool,
@@ -997,6 +1097,7 @@ impl Sb4aApp {
             apps_mode: "off".to_owned(),
             apps_selected: HashSet::new(),
             apps_query: String::new(),
+            apps_system_tab: false,
             apps_error: None,
             apps_notice: None,
             refresh_apps_next: false,
@@ -2764,6 +2865,7 @@ impl Sb4aApp {
                 // Settings page shows apps_error as a banner.
                 self.apps_notice = None;
                 self.apps_query.clear();
+                self.apps_system_tab = false;
                 self.reload_installed_apps();
                 if self.pending.is_none() {
                     self.refresh_apps(ctx);
@@ -2791,6 +2893,32 @@ impl Sb4aApp {
                     }
                     self.apps_selected.insert(package);
                 }
+                self.apps_error = None;
+                self.apps_notice = None;
+            }
+            UiAction::SelectDomesticApps => {
+                let mut packages: Vec<String> = self
+                    .apps_installed
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter(|app| is_domestic_app(app))
+                    .map(|app| app.package.clone())
+                    .collect();
+                packages.sort();
+                packages.dedup();
+                if packages.is_empty() {
+                    self.show_toast("没有找到国内应用");
+                    return;
+                }
+                if packages.len() > 512 {
+                    self.show_toast("国内应用超过 512 个，请手动选择");
+                    return;
+                }
+                self.apps_mode = "exclude".to_owned();
+                self.apps_selected = packages.into_iter().collect();
+                self.apps_system_tab = false;
+                self.apps_query.clear();
                 self.apps_error = None;
                 self.apps_notice = None;
             }
@@ -3064,6 +3192,7 @@ impl App for Sb4aApp {
         let apps_mode = self.apps_mode.clone();
         let mut apps_selected = std::mem::take(&mut self.apps_selected);
         let mut apps_query = self.apps_query.clone();
+        let mut apps_system_tab = self.apps_system_tab;
         let profiles = self.profiles.clone();
         let profiles_error = self.profiles_error.clone();
         // A section chosen while a command runs has a refresh queued; show
@@ -3607,6 +3736,7 @@ impl App for Sb4aApp {
                                                 &apps_mode,
                                                 &mut apps_selected,
                                                 &mut apps_query,
+                                                &mut apps_system_tab,
                                                 controls_enabled,
                                                 &mut action,
                                             );
@@ -3686,6 +3816,7 @@ impl App for Sb4aApp {
         if apps_query != self.apps_query {
             self.apps_query = apps_query;
         }
+        self.apps_system_tab = apps_system_tab;
         if sub_name != self.sub_name {
             self.sub_name = sub_name;
         }
@@ -3816,6 +3947,7 @@ enum UiAction {
     RefreshApps,
     SetAppsMode(String),
     ToggleApp(String),
+    SelectDomesticApps,
     SaveApps,
     OpenSubDetail(String),
     OpenSubAdd,
@@ -3858,6 +3990,7 @@ impl UiAction {
                 | UiAction::ConfirmRemoveSub
                 | UiAction::SetAppsMode(_)
                 | UiAction::ToggleApp(_)
+                | UiAction::SelectDomesticApps
                 | UiAction::ReadClipboard
                 | UiAction::ReadSubClipboard
                 | UiAction::OpenTailscale
@@ -6343,10 +6476,20 @@ fn apps_page(
     mode: &str,
     selected: &mut HashSet<String>,
     query: &mut String,
+    system_tab: &mut bool,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
     let interactive = enabled && !saving && !loading && saved.is_some();
+    let installed_loaded = installed.is_some();
+    let installed_slice = installed.unwrap_or(&[]);
+    let restricted = installed_error.is_none()
+        && installed_slice.len() == 1
+        && installed_slice[0].package == OWN_PACKAGE;
+    let domestic_count = installed_slice
+        .iter()
+        .filter(|app| is_domestic_app(app))
+        .count();
     ui.add_space(4.0);
     section_header(ui, p, "模式");
     let modes = [
@@ -6382,6 +6525,24 @@ fn apps_page(
         .size(12.0)
         .color(p.on_page_variant),
     );
+    if installed_loaded && installed_error.is_none() && !restricted && domestic_count > 0 {
+        ui.add_space(8.0);
+        let label = format!("排除国内应用 · {domestic_count}");
+        let text_width: f32 = label
+            .chars()
+            .map(|c| if c.is_ascii() { 7.0 } else { 12.0 })
+            .sum();
+        let (row, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
+        let width = (text_width + 32.0).min(row.width());
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(row.left(), row.top() + 2.0),
+            egui::vec2(width, 32.0),
+        );
+        if chip_button(ui, p, rect, &label, false, interactive, "apps-domestic").clicked() {
+            *action = Some(UiAction::SelectDomesticApps);
+        }
+    }
     if saved.and_then(|filter| filter.applicable) == Some(false) {
         ui.add_space(8.0);
         warn_banner(
@@ -6422,11 +6583,6 @@ fn apps_page(
                 .iter()
                 .any(|package| !selected.contains(package))
     });
-    let installed_loaded = installed.is_some();
-    let installed_slice = installed.unwrap_or(&[]);
-    let restricted = installed_error.is_none()
-        && installed_slice.len() == 1
-        && installed_slice[0].package == OWN_PACKAGE;
     let allow_empty = mode == "allow" && selected.is_empty();
     let allow_uninstalled = mode == "allow"
         && installed_loaded
@@ -6500,8 +6656,8 @@ fn apps_page(
             })
             .collect();
     }
-    let total = installed_slice.len() + stale.len();
-    if total == 0 {
+    let all_total = installed_slice.len() + stale.len();
+    if all_total == 0 {
         tailscale_empty(
             ui,
             p,
@@ -6516,14 +6672,62 @@ fn apps_page(
         );
         return;
     }
+    let user_total = installed_slice.iter().filter(|app| !app.system).count() + stale.len();
+    let system_total = installed_slice.iter().filter(|app| app.system).count();
+    let tabs = [
+        ("用户应用", false, user_total),
+        ("系统内置", true, system_total),
+    ];
+    let (tab_row, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
+    let tab_gap = 8.0;
+    let tab_width = (tab_row.width() - tab_gap) / 2.0;
+    for (index, (name, is_system, count)) in tabs.iter().enumerate() {
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(
+                tab_row.left() + index as f32 * (tab_width + tab_gap),
+                tab_row.top() + 4.0,
+            ),
+            egui::vec2(tab_width, 32.0),
+        );
+        let active = *system_tab == *is_system;
+        let label = format!("{name} · {count}");
+        let id = if *is_system {
+            "apps-tab-system"
+        } else {
+            "apps-tab-user"
+        };
+        if chip_button(ui, p, rect, &label, active, enabled && !saving, id).clicked() && !active {
+            *system_tab = *is_system;
+            ui.scroll_to_rect(tab_row, Some(egui::Align::Min));
+        }
+    }
+    ui.add_space(8.0);
     apps_search_field(ui, p, query);
     ui.add_space(8.0);
     let needle = query.trim().to_lowercase();
-    let filtered: Vec<&InstalledApp> = installed_slice
-        .iter()
-        .chain(stale.iter())
-        .filter(|app| needle.is_empty() || app.search.contains(&needle))
-        .collect();
+    let needle = needle.as_str();
+    let filtered: Vec<&InstalledApp> = if *system_tab {
+        installed_slice
+            .iter()
+            .filter(|app| app.system && (needle.is_empty() || app.search.contains(needle)))
+            .collect()
+    } else {
+        installed_slice
+            .iter()
+            .filter(|app| !app.system && (needle.is_empty() || app.search.contains(needle)))
+            .chain(
+                stale
+                    .iter()
+                    .filter(|app| needle.is_empty() || app.search.contains(needle)),
+            )
+            .collect()
+    };
+    let tab_total = if *system_tab {
+        system_total
+    } else {
+        user_total
+    };
     let note = if dirty {
         format!("已选 {} · 未保存", selected.len())
     } else {
@@ -6532,7 +6736,7 @@ fn apps_page(
     section_header_note(
         ui,
         p,
-        &format!("应用 · {}/{}", filtered.len(), total),
+        &format!("应用 · {}/{}", filtered.len(), tab_total),
         &note,
     );
     if filtered.is_empty() {
