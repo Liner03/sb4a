@@ -221,7 +221,7 @@ Sub-pages:
 - 添加订阅: a 316 dp form card with two 52 dp fields and a 粘贴链接 / 保存并更新 pair.
 - 代理组: an 84 dp header, a fixed search/controls block, a 成员 section, then an internally scrolling grouped list of 64 dp member rows.
 - 规则集: a 48 dp 更新全部规则集 button, a section header, and one grouped list of 64 dp ruleset rows.
-- 应用分流: 模式 chips (关闭 / 仅所选 / 排除所选), a 排除国内应用 preset chip, a 保存 button and note, 用户应用 / 系统内置 tabs with counts, a search field, and one grouped list of 64 dp app rows (label + package + checkbox); warning banners for an unsupported config or unresolved packages.
+- 应用分流: a fixed top block that never scrolls away — the same 48 dp segmented control as the 配置 root with 关闭 / 仅所选 / 排除所选 and a one-line hint, a 48 dp action pair (tonal 排除国内应用 · N at 58% width, primary 保存), and a one-line note (validation error or unsaved-changes warning) — then 用户应用 · N / 系统内置 · N underline tabs, a 48 dp search field, an 应用 · M/N header with 已选 K, and an internally scrolling grouped list of 64 dp app rows (label + package + checkbox). Warning banners for an unsupported config, unresolved packages or a restricted app list sit above the fixed block.
 - 日志: a full-height surface with a 最近 300 行 header and an internally scrolling mono list.
 - Tailscale: a 128 dp endpoint card, login note and primary button when authentication is needed, a grouped 56 dp info list with the 设备名称 and 出口节点 links, and a 退出 Tailscale 登录 danger action.
 - 出口节点: a 端点 · tag note and one grouped list of 64 dp rows: 不使用出口节点 plus every exit-node-capable peer, with a 当前 pill or radio outline.
@@ -243,7 +243,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 - 20 dp radius for large cards (status, traffic, import, add-subscription).
 - 16 dp radius for grouped list surfaces and banners.
 - 24 dp radius for buttons (48 dp tall).
-- Full pills for chips, the segmented control, the current pill, and the switch.
+- Full pills for the segmented control, the current pill, the group 测速 / 排序 chips, and the switch.
 - 18 dp leading-icon discs inside rows; 80 dp primary start/stop circle.
 - Drawn vector glyphs only: dashboard squares, profile list, gear, globe, refresh, power, share, ruleset tray, log terminal, link, group triangle, mesh nodes, play/pause, chevron, plus, back arrow.
 
@@ -281,7 +281,12 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### Manage Segments
 - 48 dp track, 24 dp radius, surface-container-highest; 4 dp inset around three 40 dp segments.
 - Selected segment: primary-container fill, on-primary-container 14 px semibold. Unselected: transparent, on-surface-variant.
+- The 配置 root uses it for 配置 / 订阅 / 节点; 应用分流 reuses the same control for 关闭 / 仅所选 / 排除所选.
 - Segment taps switch the root content and refresh that section; they stay enabled during a background latency test and preempt an in-flight read, so the selected segment loads immediately.
+
+### App Tabs
+- 48 dp row of equal cells over a 1 dp outline-variant rule; the selected cell reads primary at 14 px semibold with a centered 3 dp primary underline (64% of the cell width) that slides over 220 ms, unselected cells read on-surface-variant.
+- 应用分流 uses it for 用户应用 · N / 系统内置 · N; switching tabs or changing the search resets the list scroll to the top.
 
 ### Command Model
 - Transport: one long-lived `sb4a bridge` process started by the app through `su` at launch. NDJSON over stdin/stdout; the bridge pushes the full status once per second and runs each command as an argv vector against the same binary (no shell). The bridge exits when the app closes stdin; the app restarts it if it dies.
@@ -294,7 +299,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### Motion & Feedback
 - Every interactive surface confirms the press: a state layer fades in over 90 ms and out over 200 ms (about 10% of on-surface), painted under the row content. No circular ripple: egui clips rectangles, so a ripple on a rounded row would spill at the corners; the state layer is the honest substitute.
 - Haptics ride the action dispatch: CONTEXT_CLICK for navigation and reads, CONFIRM for start / stop / restart, config switch, node select, subscription writes, share changes and Tailscale exit-node / logout, REJECT when a mutating command fails. API 29 falls back to CONTEXT_CLICK / LONG_PRESS.
-- The navigation indicator slides between destinations over 250 ms; the segmented indicator slides over 220 ms. Labels and icon colours switch at the tap, like Material 3.
+- The navigation indicator slides between destinations over 250 ms; the segmented indicator and the 应用分流 tab underline slide over 220 ms. Labels and icon colours switch at the tap, like Material 3.
 - Page changes are a fade-through: the new body fades in over 180 ms and rises 8 dp; the app bar, progress line and navigation bar stay fixed. The old page is not retained.
 - The toast fades in over 150 ms with an 8 dp rise, holds, and fades out over 180 ms. Banners are not animated.
 - Data figures and charts are never interpolated; they step with the 1 s pushed sample.

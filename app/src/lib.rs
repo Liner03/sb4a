@@ -981,6 +981,7 @@ struct Sb4aApp {
     apps_selected: HashSet<String>,
     apps_query: String,
     apps_system_tab: bool,
+    apps_reset_scroll: bool,
     apps_error: Option<String>,
     apps_notice: Option<String>,
     refresh_apps_next: bool,
@@ -1098,6 +1099,7 @@ impl Sb4aApp {
             apps_selected: HashSet::new(),
             apps_query: String::new(),
             apps_system_tab: false,
+            apps_reset_scroll: false,
             apps_error: None,
             apps_notice: None,
             refresh_apps_next: false,
@@ -2866,6 +2868,7 @@ impl Sb4aApp {
                 self.apps_notice = None;
                 self.apps_query.clear();
                 self.apps_system_tab = false;
+                self.apps_reset_scroll = true;
                 self.reload_installed_apps();
                 if self.pending.is_none() {
                     self.refresh_apps(ctx);
@@ -2919,6 +2922,7 @@ impl Sb4aApp {
                 self.apps_selected = packages.into_iter().collect();
                 self.apps_system_tab = false;
                 self.apps_query.clear();
+                self.apps_reset_scroll = true;
                 self.apps_error = None;
                 self.apps_notice = None;
             }
@@ -3193,6 +3197,7 @@ impl App for Sb4aApp {
         let mut apps_selected = std::mem::take(&mut self.apps_selected);
         let mut apps_query = self.apps_query.clone();
         let mut apps_system_tab = self.apps_system_tab;
+        let mut apps_reset_scroll = self.apps_reset_scroll;
         let profiles = self.profiles.clone();
         let profiles_error = self.profiles_error.clone();
         // A section chosen while a command runs has a refresh queued; show
@@ -3714,34 +3719,30 @@ impl App for Sb4aApp {
                                             ui.add_space(24.0);
                                         });
                                 } else if show_apps {
-                                    egui::ScrollArea::vertical()
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            ui.add_space(10.0);
-                                            if let Some(err) = &apps_error {
-                                                error_banner(ui, &p, err);
-                                                ui.add_space(14.0);
-                                            } else if let Some(notice) = &apps_notice {
-                                                success_banner(ui, &p, notice);
-                                                ui.add_space(14.0);
-                                            }
-                                            apps_page(
-                                                ui,
-                                                &p,
-                                                apps_installed.as_deref(),
-                                                apps_installed_error.as_deref(),
-                                                apps_saved.as_ref(),
-                                                apps_loading,
-                                                apps_saving,
-                                                &apps_mode,
-                                                &mut apps_selected,
-                                                &mut apps_query,
-                                                &mut apps_system_tab,
-                                                controls_enabled,
-                                                &mut action,
-                                            );
-                                            ui.add_space(24.0);
-                                        });
+                                    ui.add_space(10.0);
+                                    if let Some(err) = &apps_error {
+                                        error_banner(ui, &p, err);
+                                        ui.add_space(12.0);
+                                    } else if let Some(notice) = &apps_notice {
+                                        success_banner(ui, &p, notice);
+                                        ui.add_space(12.0);
+                                    }
+                                    apps_page(
+                                        ui,
+                                        &p,
+                                        apps_installed.as_deref(),
+                                        apps_installed_error.as_deref(),
+                                        apps_saved.as_ref(),
+                                        apps_loading,
+                                        apps_saving,
+                                        &apps_mode,
+                                        &mut apps_selected,
+                                        &mut apps_query,
+                                        &mut apps_system_tab,
+                                        &mut apps_reset_scroll,
+                                        controls_enabled,
+                                        &mut action,
+                                    );
                                 } else if show_rulesets {
                                     egui::ScrollArea::vertical()
                                         .auto_shrink([false, false])
@@ -3817,6 +3818,9 @@ impl App for Sb4aApp {
             self.apps_query = apps_query;
         }
         self.apps_system_tab = apps_system_tab;
+        if apps_reset_scroll != self.apps_reset_scroll {
+            self.apps_reset_scroll = apps_reset_scroll;
+        }
         if sub_name != self.sub_name {
             self.sub_name = sub_name;
         }
@@ -6456,7 +6460,7 @@ fn apps_summary_text(
         "exclude" => format!("排除所选 · {} 个应用直连", filter.packages.len()),
         _ => "关闭 · 所有应用经过核心".to_owned(),
     };
-    if filter.applicable == Some(false) {
+    if filter.mode != "off" && filter.applicable == Some(false) {
         text.push_str(" · 当前配置不支持");
     } else if filter.mode != "off" && core_known && !core_running {
         text.push_str(" · 核心未运行");
@@ -6477,6 +6481,7 @@ fn apps_page(
     selected: &mut HashSet<String>,
     query: &mut String,
     system_tab: &mut bool,
+    reset_scroll: &mut bool,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
@@ -6490,59 +6495,36 @@ fn apps_page(
         .iter()
         .filter(|app| is_domestic_app(app))
         .count();
-    ui.add_space(4.0);
-    section_header(ui, p, "模式");
+    let mut reset = std::mem::take(reset_scroll);
     let modes = [
         ("off", "关闭"),
         ("allow", "仅所选"),
         ("exclude", "排除所选"),
     ];
-    let (row, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
-    let gap = 8.0;
-    let width = (row.width() - gap * 2.0) / 3.0;
-    for (index, (value, label)) in modes.iter().enumerate() {
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(row.left() + index as f32 * (width + gap), row.top() + 4.0),
-            egui::vec2(width, 32.0),
-        );
-        let active = mode == *value;
-        let id = format!("apps-mode-{value}");
-        if chip_button(ui, p, rect, label, active, interactive, &id).clicked() && !active {
-            *action = Some(UiAction::SetAppsMode((*value).to_owned()));
+    let mode_index = match mode {
+        "allow" => 1,
+        "exclude" => 2,
+        _ => 0,
+    };
+    let mode_labels: Vec<&str> = modes.iter().map(|(_, label)| *label).collect();
+    if let Some(index) =
+        segmented_control(ui, p, &mode_labels, mode_index, interactive, "apps-mode")
+    {
+        if index != mode_index {
+            *action = Some(UiAction::SetAppsMode(modes[index].0.to_owned()));
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(6.0);
     let hint = match mode {
-        "allow" => "只有选中的应用经过核心；其他应用直连。",
-        "exclude" => "选中的应用绕过核心直连；其他应用经过核心。",
-        _ => "关闭：所有应用经过核心。",
+        "allow" => "仅所选应用经过核心；DNS 仍按配置解析；需 TUN auto_route。",
+        "exclude" => "所选应用直连；DNS 仍按配置解析；需 TUN auto_route。",
+        _ => "所有应用经过核心；DNS 仍按配置解析；需 TUN auto_route。",
     };
     ui.label(
-        egui::RichText::new(format!(
-            "{hint}系统 DNS 仍按配置规则解析；需要 TUN 开启 auto_route。"
-        ))
-        .size(12.0)
-        .color(p.on_page_variant),
+        egui::RichText::new(hint)
+            .size(12.0)
+            .color(p.on_page_variant),
     );
-    if installed_loaded && installed_error.is_none() && !restricted && domestic_count > 0 {
-        ui.add_space(8.0);
-        let label = format!("排除国内应用 · {domestic_count}");
-        let text_width: f32 = label
-            .chars()
-            .map(|c| if c.is_ascii() { 7.0 } else { 12.0 })
-            .sum();
-        let (row, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
-        let width = (text_width + 32.0).min(row.width());
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(row.left(), row.top() + 2.0),
-            egui::vec2(width, 32.0),
-        );
-        if chip_button(ui, p, rect, &label, false, interactive, "apps-domestic").clicked() {
-            *action = Some(UiAction::SelectDomesticApps);
-        }
-    }
     if saved.and_then(|filter| filter.applicable) == Some(false) {
         ui.add_space(8.0);
         warn_banner(
@@ -6593,9 +6575,52 @@ fn apps_page(
             .iter()
             .any(|package| installed_slice.iter().any(|app| &app.package == package));
     let can_save = interactive && saved.is_some() && !allow_empty && !allow_uninstalled;
-    if full_button(
+    let preset_enabled =
+        interactive && installed_error.is_none() && !restricted && domestic_count > 0;
+    if let Some(err) = installed_error {
+        error_banner(ui, p, err);
+        ui.add_space(10.0);
+    }
+    if restricted {
+        warn_banner(
+            ui,
+            p,
+            "应用列表里只有 sb4a，可能被系统限制了读取应用列表权限（HyperOS / MIUI 里是「获取应用列表」）。请在系统设置中允许后点右上角刷新。",
+        );
+        ui.add_space(10.0);
+    }
+    let (buttons, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+    let gap = 10.0;
+    let preset_width = (buttons.width() * 0.58).round();
+    let preset_rect =
+        egui::Rect::from_min_size(buttons.min, egui::vec2(preset_width, buttons.height()));
+    let save_rect = egui::Rect::from_min_size(
+        egui::pos2(buttons.left() + preset_width + gap, buttons.top()),
+        egui::vec2(buttons.width() - preset_width - gap, buttons.height()),
+    );
+    let preset_label = if domestic_count > 0 {
+        format!("排除国内应用 · {domestic_count}")
+    } else {
+        "排除国内应用".to_owned()
+    };
+    if action_button(
         ui,
         p,
+        preset_rect,
+        &preset_label,
+        false,
+        preset_enabled,
+        "apps-domestic",
+    )
+    .clicked()
+    {
+        *action = Some(UiAction::SelectDomesticApps);
+    }
+    if action_button(
+        ui,
+        p,
+        save_rect,
         if saving { "正在保存…" } else { "保存" },
         true,
         can_save,
@@ -6611,29 +6636,17 @@ fn apps_page(
     } else if allow_uninstalled {
         "仅所选至少需要选择一个已安装的应用。"
     } else if dirty {
-        "有未保存的更改。保存会重启正在运行的核心。"
+        "有未保存的更改；保存会重启正在运行的核心。"
     } else {
-        "保存会重启正在运行的核心；安装或卸载应用后请重新打开本页再保存，以刷新 UID 规则。"
+        "保存会重启核心；安装或卸载应用后需重新保存以刷新 UID 规则。"
     };
     ui.label(
         egui::RichText::new(note)
             .size(11.0)
             .color(p.on_page_variant),
     );
-    ui.add_space(10.0);
+    ui.add_space(8.0);
 
-    if let Some(err) = installed_error {
-        error_banner(ui, p, err);
-        ui.add_space(12.0);
-    }
-    if restricted {
-        warn_banner(
-            ui,
-            p,
-            "应用列表里只有 sb4a，可能被系统限制了读取应用列表权限（HyperOS / MIUI 里是「获取应用列表」）。请在系统设置中允许后点右上角刷新。",
-        );
-        ui.add_space(12.0);
-    }
     // Only synthesize rows for saved packages when the installed list is
     // trustworthy; a failed or restricted scan would mislabel every app as
     // uninstalled.
@@ -6674,36 +6687,27 @@ fn apps_page(
     }
     let user_total = installed_slice.iter().filter(|app| !app.system).count() + stale.len();
     let system_total = installed_slice.iter().filter(|app| app.system).count();
-    let tabs = [
-        ("用户应用", false, user_total),
-        ("系统内置", true, system_total),
+    let scope_labels = [
+        format!("用户应用 · {user_total}"),
+        format!("系统内置 · {system_total}"),
     ];
-    let (tab_row, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
-    let tab_gap = 8.0;
-    let tab_width = (tab_row.width() - tab_gap) / 2.0;
-    for (index, (name, is_system, count)) in tabs.iter().enumerate() {
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(
-                tab_row.left() + index as f32 * (tab_width + tab_gap),
-                tab_row.top() + 4.0,
-            ),
-            egui::vec2(tab_width, 32.0),
-        );
-        let active = *system_tab == *is_system;
-        let label = format!("{name} · {count}");
-        let id = if *is_system {
-            "apps-tab-system"
-        } else {
-            "apps-tab-user"
-        };
-        if chip_button(ui, p, rect, &label, active, enabled && !saving, id).clicked() && !active {
-            *system_tab = *is_system;
-            ui.scroll_to_rect(tab_row, Some(egui::Align::Min));
+    if let Some(index) = app_scope_tabs(
+        ui,
+        p,
+        &scope_labels,
+        if *system_tab { 1 } else { 0 },
+        enabled && !saving,
+    ) {
+        let next = index == 1;
+        if next != *system_tab {
+            *system_tab = next;
+            reset = true;
         }
     }
     ui.add_space(8.0);
-    apps_search_field(ui, p, query);
+    if apps_search_field(ui, p, query) {
+        reset = true;
+    }
     ui.add_space(8.0);
     let needle = query.trim().to_lowercase();
     let needle = needle.as_str();
@@ -6728,52 +6732,145 @@ fn apps_page(
     } else {
         user_total
     };
-    let note = if dirty {
-        format!("已选 {} · 未保存", selected.len())
-    } else {
-        format!("已选 {}", selected.len())
-    };
     section_header_note(
         ui,
         p,
         &format!("应用 · {}/{}", filtered.len(), tab_total),
-        &note,
+        &format!("已选 {}", selected.len()),
     );
     if filtered.is_empty() {
+        let empty = if needle.is_empty() {
+            "没有应用"
+        } else {
+            "没有匹配的应用"
+        };
         let rect = list_surface(ui, p, 1, 88.0);
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "没有匹配的应用",
+            empty,
             egui::FontId::proportional(14.0),
             p.on_page_variant,
         );
         return;
     }
-    let rows = filtered.len();
-    let group_rect = list_surface(ui, p, rows, 64.0);
-    for (index, app) in filtered.iter().enumerate() {
-        let row = list_row_rect(group_rect, index, 64.0);
-        if !ui.is_rect_visible(row) {
-            continue;
-        }
-        row_divider(ui, p, group_rect, index, 64.0);
-        app_row(
-            ui,
-            p,
-            row,
-            index,
-            rows,
-            app,
-            selected.contains(&app.package),
-            interactive,
-            action,
-        );
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt("apps-list")
+        .auto_shrink([false, false]);
+    if reset {
+        scroll = scroll.vertical_scroll_offset(0.0);
     }
-    ui.add_space(14.0);
+    scroll.show(ui, |ui| {
+        let rows = filtered.len();
+        let group_rect = list_surface(ui, p, rows, 64.0);
+        for (index, app) in filtered.iter().enumerate() {
+            let row = list_row_rect(group_rect, index, 64.0);
+            if !ui.is_rect_visible(row) {
+                continue;
+            }
+            row_divider(ui, p, group_rect, index, 64.0);
+            app_row(
+                ui,
+                p,
+                row,
+                index,
+                rows,
+                app,
+                selected.contains(&app.package),
+                interactive,
+                action,
+            );
+        }
+        ui.add_space(24.0);
+    });
 }
 
-fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) {
+fn app_scope_tabs(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    labels: &[String],
+    selected: usize,
+    enabled: bool,
+) -> Option<usize> {
+    if labels.is_empty() {
+        return None;
+    }
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+    let cell_width = rect.width() / labels.len() as f32;
+    let target = selected.min(labels.len() - 1) as f32;
+    let indicator =
+        ui.ctx()
+            .animate_value_with_time(egui::Id::unique("sb4a-apps-tab-indicator"), target, 0.22);
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(rect.left(), rect.bottom() - 1.0),
+            egui::vec2(rect.width(), 1.0),
+        ),
+        egui::CornerRadius::ZERO,
+        p.outline_variant,
+    );
+    let mut clicked = None;
+    for (index, label) in labels.iter().enumerate() {
+        let cell = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + index as f32 * cell_width, rect.top()),
+            egui::vec2(cell_width, rect.height()),
+        );
+        let response = ui.interact(
+            cell,
+            ui.scope_id().with(("apps-tab", index)),
+            if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        let on = index == selected;
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let t = ui.ctx().animate_bool_with_time(
+            response.id.with("press"),
+            pressed,
+            if pressed { 0.09 } else { 0.2 },
+        );
+        if t > 0.0 {
+            ui.painter().rect_filled(
+                cell.shrink2(egui::vec2(4.0, 4.0)),
+                egui::CornerRadius::same(12),
+                with_alpha(p.on_page, (20.0 * t) as u8),
+            );
+        }
+        let color = if !enabled {
+            p.on_page_variant.gamma_multiply(0.38)
+        } else if on {
+            p.primary
+        } else {
+            p.on_page_variant
+        };
+        text_semibold(
+            ui.painter(),
+            cell.center(),
+            label,
+            egui::FontId::proportional(14.0),
+            color,
+            egui::Align2::CENTER_CENTER,
+        );
+        if enabled && response.clicked() {
+            clicked = Some(index);
+        }
+    }
+    let x = rect.left() + indicator * cell_width;
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(x + cell_width * 0.18, rect.bottom() - 3.0),
+            egui::vec2(cell_width * 0.64, 3.0),
+        ),
+        egui::CornerRadius::same(2),
+        p.primary,
+    );
+    clicked
+}
+
+fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) -> bool {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
     ui.painter()
@@ -6793,6 +6890,7 @@ fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) {
             .align(egui::Align2::LEFT_CENTER)
             .desired_width(text_rect.width()),
     );
+    let mut changed = response.changed();
     if query.is_empty() && !response.has_focus() {
         ui.painter().text(
             egui::pos2(text_rect.left(), rect.center().y),
@@ -6824,8 +6922,10 @@ fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) {
         draw_close(ui.painter(), clear.center(), 6.0, p.on_page_variant);
         if response.clicked() {
             query.clear();
+            changed = true;
         }
     }
+    changed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -8896,39 +8996,37 @@ fn draw_settings_icon(painter: &egui::Painter, center: egui::Pos2, color: egui::
     }
 }
 
-fn manage_segments(
+fn segmented_control(
     ui: &mut egui::Ui,
     p: &Palette,
-    selected: ManageSection,
+    labels: &[&str],
+    selected: usize,
     enabled: bool,
-    action: &mut Option<UiAction>,
-) {
+    id_salt: &str,
+) -> Option<usize> {
+    if labels.is_empty() {
+        return None;
+    }
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(24), p.tone);
     let inner = rect.shrink(4.0);
-    let tabs = [
-        ManageSection::Profiles,
-        ManageSection::Subscriptions,
-        ManageSection::Nodes,
-    ];
-    let cell_width = inner.width() / tabs.len() as f32;
-    let target = match selected {
-        ManageSection::Profiles => 0.0,
-        ManageSection::Subscriptions => 1.0,
-        ManageSection::Nodes => 2.0,
-    };
-    let indicator =
-        ui.ctx()
-            .animate_value_with_time(egui::Id::unique("sb4a-segment-indicator"), target, 0.22);
+    let cell_width = inner.width() / labels.len() as f32;
+    let target = selected.min(labels.len() - 1) as f32;
+    let indicator = ui.ctx().animate_value_with_time(
+        ui.scope_id().with(("sb4a-segment-indicator", id_salt)),
+        target,
+        0.22,
+    );
     let fill = egui::Rect::from_min_size(
         egui::pos2(inner.left() + indicator * cell_width, inner.top()),
         egui::vec2(cell_width, inner.height()),
     );
     ui.painter()
         .rect_filled(fill, egui::CornerRadius::same(20), p.ok_container);
-    for (index, item) in tabs.into_iter().enumerate() {
+    let mut clicked = None;
+    for (index, label) in labels.iter().enumerate() {
         let cell = egui::Rect::from_min_size(
             egui::pos2(inner.left() + index as f32 * cell_width, inner.top()),
             egui::vec2(cell_width, inner.height()),
@@ -8938,14 +9036,14 @@ fn manage_segments(
                 egui::pos2(cell.left(), rect.top()),
                 egui::pos2(cell.right(), rect.bottom()),
             ),
-            ui.scope_id().with(("manage-segment", index)),
+            ui.scope_id().with(("segment", id_salt, index)),
             if enabled {
                 egui::Sense::click()
             } else {
                 egui::Sense::hover()
             },
         );
-        let on = item == selected;
+        let on = index == selected;
         let pressed = enabled && response.is_pointer_button_down_on();
         let t = ui.ctx().animate_bool_with_time(
             response.id.with("press"),
@@ -8969,14 +9067,34 @@ fn manage_segments(
         text_semibold(
             ui.painter(),
             cell.center(),
-            item.title(),
+            label,
             egui::FontId::proportional(14.0),
             color,
             egui::Align2::CENTER_CENTER,
         );
         if enabled && response.clicked() {
-            *action = Some(UiAction::Section(item));
+            clicked = Some(index);
         }
+    }
+    clicked
+}
+
+fn manage_segments(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    selected: ManageSection,
+    enabled: bool,
+    action: &mut Option<UiAction>,
+) {
+    let tabs = [
+        ManageSection::Profiles,
+        ManageSection::Subscriptions,
+        ManageSection::Nodes,
+    ];
+    let labels: Vec<&str> = tabs.iter().map(|item| item.title()).collect();
+    let current = tabs.iter().position(|item| *item == selected).unwrap_or(0);
+    if let Some(index) = segmented_control(ui, p, &labels, current, enabled, "manage-sections") {
+        *action = Some(UiAction::Section(tabs[index]));
     }
 }
 

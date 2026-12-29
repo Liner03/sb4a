@@ -59,13 +59,16 @@ JSON it prints. The module and the CLI stay the source of truth.
   original tag is still sent to the CLI.
 - **设置** has five sections. 连接 holds the autostart switch, the 热点共享
   switch and, when sharing is on and the core is connected, a 重新应用共享规则
-  row. 分流 holds 应用分流: a page listing installed apps (labels via
-  PackageManager) in two tabs — 用户应用 / 系统内置, each with its count —
-  with three modes — 关闭 / 仅所选 / 排除所选 — and a 保存 button that sends
-  `{"mode","packages"}` to `sb4a apps set`. A 排除国内应用 chip sets the
-  draft to 排除所选 and checks every app with a Chinese label or known
-  Chinese package prefix (foreign vendor prefixes that localize labels are
-  skipped; the list stays editable). The subtitle shows the saved mode and package count (plus
+  row. 分流 holds 应用分流: a fixed top block — the same segmented control as
+  the 配置 root with 关闭 / 仅所选 / 排除所选, a one-line hint, and an action
+  pair (tonal 排除国内应用 · N and primary 保存) — over an internally scrolling
+  list of installed apps (labels via PackageManager) in two underline tabs,
+  用户应用 · N / 系统内置 · N, with a search field. 保存 sends
+  `{"mode","packages"}` to `sb4a apps set`. 排除国内应用 sets the draft to
+  排除所选 and checks every app with a Chinese label or known Chinese package
+  prefix (foreign vendor prefixes that localize labels are skipped; the list
+  stays editable). Switching tabs or changing the search scrolls the list back
+  to the top. The subtitle shows the saved mode and package count (plus
   当前配置不支持 when `apps status` reports `applicable: false`); saving
   restarts a running core so the TUN UID rules take effect, and the page says
   to save again after installing or removing an app. When the active config has
