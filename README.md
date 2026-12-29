@@ -329,7 +329,9 @@ revision 前 12 位，同一份配置重复导出会覆盖同一个文件；`con
 - `apps.json` 上限 64 KiB；包名在 `packages.list` 里找不到时跳过。
 
 App 设置页的「应用分流」页列出本机已安装应用（含系统应用，可搜索），选择模式与
-应用后保存，对应 `sb4a apps set`。
+应用后保存，对应 `sb4a apps set`。`apps status` 额外返回 `applicable`：当前配置
+没有开启 `auto_route` 的 TUN 入站时为 `false`，设置页摘要与应用分流页会据此提示
+「当前配置不支持」。
 
 ## 热点共享（透明转发）
 

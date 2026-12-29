@@ -570,7 +570,9 @@ sb4a apps
   apps status
   apps set
 
-`apps status` prints {\"mode\",\"packages\"}.
+`apps status` prints {\"mode\",\"packages\",\"applicable\"}; `applicable` is
+false when the active config has no TUN inbound with `auto_route: true`, in
+which case the saved filter has no effect.
 `apps set` reads {\"mode\":\"off|allow|exclude\",\"packages\":[...]} from stdin.
 `allow` sends only the listed apps through the core; `exclude` lets them
 bypass it. `allow` requires at least one package and fails closed when no
@@ -2535,8 +2537,24 @@ fn set_share(runtime: &Runtime, enabled: bool) -> Result<(), Code> {
 /// TUN UID rules take effect immediately.
 fn apps_status(runtime: &Runtime) -> Result<(), Code> {
     let settings = sb4a_core::apps::load(runtime);
-    println!("{}", serde_json::to_string(&settings).unwrap_or_default());
+    println!("{}", apps_payload(runtime, &settings));
     Ok(())
+}
+
+/// `applicable` tells the app whether the active config can use UID rules at
+/// all (a TUN inbound with auto_route), so the UI can warn instead of showing
+/// a saved filter that silently does nothing.
+fn apps_payload(runtime: &Runtime, settings: &sb4a_core::apps::Settings) -> serde_json::Value {
+    let applicable = runtime
+        .current()
+        .ok()
+        .and_then(|(_, snapshot)| snapshot)
+        .is_some_and(|snapshot| sb4a_core::apps::has_routable_tun(&snapshot.config));
+    serde_json::json!({
+        "mode": settings.mode,
+        "packages": settings.packages,
+        "applicable": applicable,
+    })
 }
 
 fn apps_set(runtime: &Runtime) -> Result<(), Code> {
@@ -2579,7 +2597,7 @@ fn apps_set(runtime: &Runtime) -> Result<(), Code> {
         }
     }
     runtime.record_event("apps_updated");
-    println!("{}", serde_json::to_string(&settings).unwrap_or_default());
+    println!("{}", apps_payload(runtime, &settings));
     Ok(())
 }
 

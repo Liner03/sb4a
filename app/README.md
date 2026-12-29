@@ -62,9 +62,12 @@ JSON it prints. The module and the CLI stay the source of truth.
   row. 分流 holds 应用分流: a page listing installed apps (labels via
   PackageManager, system apps last, searchable) with three modes — 关闭 / 仅所选
   / 排除所选 — and a 保存 button that sends `{"mode","packages"}` to
-  `sb4a apps set`. The subtitle shows the saved mode and package count; saving
+  `sb4a apps set`. The subtitle shows the saved mode and package count (plus
+  当前配置不支持 when `apps status` reports `applicable: false`); saving
   restarts a running core so the TUN UID rules take effect, and the page says
-  to save again after installing or removing an app. The Tailscale section's
+  to save again after installing or removing an app. When the active config has
+  no TUN with `auto_route: true`, the page shows a warning banner that the
+  filter has no effect. The Tailscale section's
   状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
   日志 page. 关于 shows the app version and license. The logs open as a
   second-level page with a back button and the Android system back action; on a

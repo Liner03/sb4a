@@ -533,6 +533,8 @@ struct AppFilter {
     mode: String,
     #[serde(default)]
     packages: Vec<String>,
+    #[serde(default)]
+    applicable: Option<bool>,
 }
 
 fn parse_app_filter(stdout: &str) -> Result<AppFilter, String> {
@@ -4289,6 +4291,21 @@ fn success_banner(ui: &mut egui::Ui, p: &Palette, notice: &str) {
         });
 }
 
+fn warn_banner(ui: &mut egui::Ui, p: &Palette, warning: &str) {
+    egui::Frame::NONE
+        .fill(p.warn_container)
+        .corner_radius(egui::CornerRadius::same(GROUP_RADIUS))
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(warning)
+                    .size(13.0)
+                    .color(p.on_warn_container),
+            );
+        });
+}
+
 fn status_chip(phase: &str) -> (&'static str, ChipTone, bool) {
     match phase {
         "connected" => ("运行中", ChipTone::Ok, true),
@@ -6279,11 +6296,15 @@ fn apps_summary_text(filter: Option<&AppFilter>, loading: bool) -> String {
             "状态读取失败".to_owned()
         };
     };
-    match filter.mode.as_str() {
+    let mut text = match filter.mode.as_str() {
         "allow" => format!("仅所选 · {} 个应用经过核心", filter.packages.len()),
         "exclude" => format!("排除所选 · {} 个应用直连", filter.packages.len()),
         _ => "关闭 · 所有应用经过核心".to_owned(),
+    };
+    if filter.applicable == Some(false) {
+        text.push_str(" · 当前配置不支持");
     }
+    text
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6337,6 +6358,14 @@ fn apps_page(
         .size(12.0)
         .color(p.on_page_variant),
     );
+    if saved.and_then(|filter| filter.applicable) == Some(false) {
+        ui.add_space(8.0);
+        warn_banner(
+            ui,
+            p,
+            "当前配置没有开启 auto_route 的 TUN 入站，应用分流不会生效。",
+        );
+    }
     ui.add_space(10.0);
     let dirty = saved.is_some_and(|saved| {
         saved.mode != mode

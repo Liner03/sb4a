@@ -173,7 +173,7 @@ pub fn apply(runtime: &Runtime, config: &mut Value) {
 }
 
 /// sing-tun only installs UID rules when a TUN inbound has `auto_route: true`.
-fn has_routable_tun(config: &Value) -> bool {
+pub fn has_routable_tun(config: &Value) -> bool {
     config
         .get("inbounds")
         .and_then(Value::as_array)
