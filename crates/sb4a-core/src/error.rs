@@ -91,6 +91,8 @@ codes! {
     SHARE_ROUTING_FAILED   => "share_routing_failed",
     SHARE_DISABLED         => "share_disabled",
     SHARE_NOT_RUNNING      => "share_not_running",
+    APPS_INVALID           => "apps_invalid",
+    APPS_RESTORE_FAILED    => "apps_restore_failed",
     DNS_ROUTING_FAILED     => "dns_routing_failed",
     MODULE_OPERATION_FAILED => "module_operation_failed",
 }

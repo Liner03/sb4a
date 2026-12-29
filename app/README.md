@@ -57,12 +57,36 @@ JSON it prints. The module and the CLI stay the source of truth.
   are read-only. Group tags from subscriptions often carry emoji; the bundled
   fonts have no outline emoji, so emoji are stripped for display while the
   original tag is still sent to the CLI.
-- **设置** has four sections. 连接 holds the autostart switch, the 热点共享
+- **设置** has five sections. 连接 holds the autostart switch, the 热点共享
   switch and, when sharing is on and the core is connected, a 重新应用共享规则
-  row. The Tailscale section's 状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
+  row. 分流 holds 应用分流: the same segmented control as the 配置 root with
+  关闭 / 仅所选 / 排除所选 and a one-line hint. 关闭 shows only the control and
+  hint (plus a full-width 保存 when the saved mode differs). 仅所选 / 排除所选
+  show warnings, an 已选应用 · N row (用户 / 系统内置 / 未安装 counts) that opens
+  the 选择应用 page, and a 保存 button — with a tonal 排除国内应用 · N beside it
+  in 排除所选 mode. Saving is explicit; 保存 sends `{"mode","packages"}` to
+  `sb4a apps set`, success is a toast, and going back with unsaved edits shows a
+  toast while the draft stays in memory for the next visit. 选择应用 lists
+  installed apps (labels via PackageManager) in two underline tabs,
+  用户应用 · N / 系统内置 · N, with a search field, a fixed 已选 K header (匹配 M
+  while filtering), and a 清空 text action in the app bar; the grouped list
+  scrolls internally and resets to the top on tab or search changes. A compact
+  排除国内应用 · N chip in the header (排除所选 mode) adds every app with a
+  Chinese label or known Chinese package prefix to the selection without
+  clearing existing picks (foreign vendor prefixes that localize labels are
+  skipped; the list stays editable). The subtitle shows the saved mode and package count (plus
+  当前配置不支持 when `apps status` reports `applicable: false`); saving
+  restarts a running core so the TUN UID rules take effect, and the page says
+  to save again after installing or removing an app. When the active config has
+  no TUN with `auto_route: true`, the page shows a warning banner that the
+  filter has no effect. HyperOS / MIUI may deny app-list access by default
+  (`获取应用列表`); the page then shows only sb4a with a warning banner until
+  the permission is granted and refreshed. The Tailscale section's
+  状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
   日志 page. 关于 shows the app version and license. The logs open as a
   second-level page with a back button and the Android system back action; on a
-  root page the system back action exits the app. The ruleset page lists what
+  root page the system back action exits the app. A focused text field takes the
+  first back to close the keyboard. The ruleset page lists what
   the current config references — tag, source and size, with 已缓存 / 远程 /
   未缓存 — from `sb4a ruleset status`, and its 更新全部规则集 button runs
   `sb4a ruleset update`; a running core keeps the old files until it restarts,
@@ -136,13 +160,14 @@ JSON it prints. The module and the CLI stay the source of truth.
   The bridge pushes the full status once per second over NDJSON on
   stdin/stdout, so there is no status polling and no `su` per command. Commands
   are argv vectors against the same binary; no shell is involved. Reads
-  (profiles, subscriptions, nodes, exports, rulesets, share status, logs) never
-  lock the UI: a tap preempts the read and runs immediately; the read's late
-  answer is discarded by a command generation. Only mutating commands dim the
-  page. If the bridge exits, the app reconnects and the status stream resumes.
-  The app bar action is contextual: refresh on 日志 / 规则集, a plus on 订阅,
-  refresh on 节点, and no action on 概览, 设置, the 配置 segment, import, group,
-  subscription detail or add.
+  (profiles, subscriptions, nodes, exports, rulesets, apps status, share
+  status, logs) never lock the UI: a tap preempts the read and runs immediately;
+  the read's late answer is discarded by a command generation. Only mutating
+  commands dim the page. If the bridge exits, the app reconnects and the status
+  stream resumes. The app bar action is contextual: refresh on 日志 / 规则集 /
+  应用分流 / 选择应用, 清空 on 选择应用, a plus on 订阅, refresh on 节点, and no
+  action on 概览, 设置, the 配置 segment, import, group, subscription detail or
+  add.
 - A latency batch can take a while. Navigation and the visible controls stay
   enabled during it; state-changing taps are queued and run when the batch
   returns, and a toast says 测速进行中，操作已排队 (已排队：<tag> for a node)
@@ -151,8 +176,8 @@ JSON it prints. The module and the CLI stay the source of truth.
 - Touch feedback is a state layer (90 ms in, 200 ms out) on rows, buttons, app
   bar actions and the navigation / segment cells, with Android haptics:
   context click for navigation and reads, confirm for start / stop / restart,
-  config switch, node select and subscription writes, reject when a mutating
-  command fails. The navigation indicator slides over 250 ms and the segment
+  config switch, node select, subscription writes and saving 应用分流, reject
+  when a mutating command fails. The navigation indicator slides over 250 ms and the segment
   fill over 220 ms; page changes fade through in 180 ms; the toast rises 8 dp
   as it fades in. Data figures still step with the 1 s pushed sample.
 - Follows the system light/dark theme and the system status/navigation-bar

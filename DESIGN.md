@@ -174,10 +174,10 @@ The previous FlClash-derived card dashboard and the earlier flat Material 3 stac
 **Character:** native and quiet. The Latin figures carry the dashboard; Chinese titles are slightly thickened rather than smeared. No display face, no all-caps kicker, no letter-spaced eyebrow.
 
 ### Hierarchy
-- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志 / Tailscale / 出口节点 / 设备名称.
+- **App title** (22 px, semibold): 概览 / 配置 / 设置, and the sub-page titles 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 应用分流 / 选择应用 / 日志 / Tailscale / 出口节点 / 设备名称.
 - **Headline** (28 px, bold): the current profile name in the status card.
 - **Figure** (24 px, bold): upload/download rates in the traffic card.
-- **Section** (14 px, semibold): 连接 / Tailscale / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员 / 登录.
+- **Section** (14 px, semibold): 连接 / Tailscale / 分流 / 维护 / 关于 / 本机配置 / 订阅源 / 代理组 / 节点 / 规则集 / 成员 / 登录.
 - **Row title** (15 px, semibold): the first line of every list row.
 - **Body** (13 px): explanations, form notes, log empty states.
 - **Supporting** (12 px): row subtitles, units, totals, segment labels, status bar labels.
@@ -208,9 +208,10 @@ The 配置 destination is a segmented root. A 48 dp segmented control sits under
 - 订阅: an optional 48 dp 更新全部订阅 button, a section header, then one grouped list of 72 dp subscription rows. The app bar plus opens 添加订阅.
 - 节点: a 48 dp 开始测速 button when no delays are loaded, a 48 dp expandable 代理组 · N header carrying 显示全部 / 收起, three 72 dp group rows by default, then the concrete node list at 64 dp per row. Expansion happens in place and the header control never moves. The app bar refresh re-tests latency; entry does not.
 
-Settings is four grouped sections:
+Settings is five grouped sections:
 - 连接: a 72 dp 开机自启 switch row, a 72 dp 热点共享 switch row, and, when sharing is on and the core is connected, a 72 dp 重新应用共享规则 action row.
 - Tailscale: a 64 dp Tailscale row with a live state summary and a chevron; opens the Tailscale page.
+- 分流: a 64 dp 应用分流 row with the saved mode/package summary; opens the per-app routing page.
 - 维护: 64 dp 规则集 and 日志 rows.
 - 关于: a 72 dp sb4a version row.
 
@@ -220,6 +221,8 @@ Sub-pages:
 - 添加订阅: a 316 dp form card with two 52 dp fields and a 粘贴链接 / 保存并更新 pair.
 - 代理组: an 84 dp header, a fixed search/controls block, a 成员 section, then an internally scrolling grouped list of 64 dp member rows.
 - 规则集: a 48 dp 更新全部规则集 button, a section header, and one grouped list of 64 dp ruleset rows.
+- 应用分流: the same 48 dp segmented control as the 配置 root with 关闭 / 仅所选 / 排除所选 and a one-line hint. 关闭 shows only the control and hint (plus a full-width 保存 when the saved mode differs). 仅所选 / 排除所选 show warning banners for an unsupported config, unresolved packages or a restricted app list, a 64 dp 已选应用 · N row with 用户 / 系统 / 未安装 counts that opens 选择应用, then a 48 dp primary 保存 — in 排除所选 mode a tonal 排除国内应用 · N sits beside it at 58% width — and one 11 px note (validation error, unsaved changes, or save restarts the core). Saving is explicit; saving success is a toast, not a banner.
+- 选择应用: fixed top block — 用户应用 · N / 系统内置 · N underline tabs, a 48 dp search field, and a 48 dp header with 已选 K (匹配 M while filtering) and, in 排除所选 mode, a 32 dp tonal 排除国内应用 · N chip — over an internally scrolling grouped list of 64 dp app rows (label + package + checkbox). The app bar 清空 clears the draft selection. 排除国内应用 adds domestic apps to the selection instead of replacing it; clearing is in the app bar. Tabs, search and returning to the root keep the draft; the root owns the unsaved-changes note and 保存.
 - 日志: a full-height surface with a 最近 300 行 header and an internally scrolling mono list.
 - Tailscale: a 128 dp endpoint card, login note and primary button when authentication is needed, a grouped 56 dp info list with the 设备名称 and 出口节点 links, and a 退出 Tailscale 登录 danger action.
 - 出口节点: a 端点 · tag note and one grouped list of 64 dp rows: 不使用出口节点 plus every exit-node-capable peer, with a 当前 pill or radio outline.
@@ -241,7 +244,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 - 20 dp radius for large cards (status, traffic, import, add-subscription).
 - 16 dp radius for grouped list surfaces and banners.
 - 24 dp radius for buttons (48 dp tall).
-- Full pills for chips, the segmented control, the current pill, and the switch.
+- Full pills for the segmented control, the current pill, the group 测速 / 排序 chips, and the switch.
 - 18 dp leading-icon discs inside rows; 80 dp primary start/stop circle.
 - Drawn vector glyphs only: dashboard squares, profile list, gear, globe, refresh, power, share, ruleset tray, log terminal, link, group triangle, mesh nodes, play/pause, chevron, plus, back arrow.
 
@@ -249,10 +252,10 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 
 ### App Bar
 - 64 dp row inside the page margin. Title at 22 px semibold.
-- A 48 dp back target on sub-pages; no filled disc at rest. A 48 dp action target (refresh or plus) on the right; no filled disc at rest, 20 dp state-layer circle on press/hover.
-- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 日志 / Tailscale / 出口节点 / 设备名称.
-- Actions: 配置/订阅 add; 配置/节点 refresh; 日志 refresh; 规则集 refresh. 概览 and 设置 have no action (status is pushed every second), and neither do import, group, subscription detail and add, Tailscale, 出口节点 and 设备名称.
-- Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too).
+- A 48 dp back target on sub-pages; no filled disc at rest. A 48 dp action target (refresh or plus) on the right; no filled disc at rest, 20 dp state-layer circle on press/hover. 选择应用 adds a 48 dp text action 清空 (14 px semibold, on-surface-variant, 40 dp pill state layer, 56 dp minimum width) to the left of refresh.
+- Root titles: 概览 / 配置 / 设置. Sub-page titles: 导入配置 / 订阅详情 / 添加订阅 / 代理组 / 规则集 / 应用分流 / 选择应用 / 日志 / Tailscale / 出口节点 / 设备名称.
+- Actions: 配置/订阅 add; 配置/节点 refresh; 日志 refresh; 规则集 refresh; 应用分流 refresh; 选择应用 清空 + refresh. 概览 and 设置 have no action (status is pushed every second), and neither do import, group, subscription detail and add, Tailscale, 出口节点 and 设备名称.
+- Back is always enabled, including while a command runs. It pops the page; the command keeps running and its result lands on the page the operator returns to (a subscription action error or success is shown on the 订阅 root too). When a text field has focus, the first back only closes the keyboard.
 
 ### Status Card
 - 184 dp, 20 dp padding, surface-container, 20 dp radius.
@@ -279,7 +282,12 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### Manage Segments
 - 48 dp track, 24 dp radius, surface-container-highest; 4 dp inset around three 40 dp segments.
 - Selected segment: primary-container fill, on-primary-container 14 px semibold. Unselected: transparent, on-surface-variant.
+- The 配置 root uses it for 配置 / 订阅 / 节点; 应用分流 reuses the same control for 关闭 / 仅所选 / 排除所选.
 - Segment taps switch the root content and refresh that section; they stay enabled during a background latency test and preempt an in-flight read, so the selected segment loads immediately.
+
+### App Tabs
+- 48 dp row of equal cells over a 1 dp outline-variant rule; the selected cell reads primary at 14 px semibold with a centered 3 dp primary underline (64% of the cell width) that slides over 220 ms, unselected cells read on-surface-variant.
+- 选择应用 uses it for 用户应用 · N / 系统内置 · N; switching tabs or changing the search resets the list scroll to the top.
 
 ### Command Model
 - Transport: one long-lived `sb4a bridge` process started by the app through `su` at launch. NDJSON over stdin/stdout; the bridge pushes the full status once per second and runs each command as an argv vector against the same binary (no shell). The bridge exits when the app closes stdin; the app restarts it if it dies.
@@ -292,7 +300,7 @@ The status toggle is a solid primary circle; the only "depth" it needs is its si
 ### Motion & Feedback
 - Every interactive surface confirms the press: a state layer fades in over 90 ms and out over 200 ms (about 10% of on-surface), painted under the row content. No circular ripple: egui clips rectangles, so a ripple on a rounded row would spill at the corners; the state layer is the honest substitute.
 - Haptics ride the action dispatch: CONTEXT_CLICK for navigation and reads, CONFIRM for start / stop / restart, config switch, node select, subscription writes, share changes and Tailscale exit-node / logout, REJECT when a mutating command fails. API 29 falls back to CONTEXT_CLICK / LONG_PRESS.
-- The navigation indicator slides between destinations over 250 ms; the segmented indicator slides over 220 ms. Labels and icon colours switch at the tap, like Material 3.
+- The navigation indicator slides between destinations over 250 ms; the segmented indicator and the 选择应用 tab underline slide over 220 ms. Labels and icon colours switch at the tap, like Material 3.
 - Page changes are a fade-through: the new body fades in over 180 ms and rises 8 dp; the app bar, progress line and navigation bar stay fixed. The old page is not retained.
 - The toast fades in over 150 ms with an 8 dp rise, holds, and fades out over 180 ms. Banners are not animated.
 - Data figures and charts are never interpolated; they step with the 1 s pushed sample.

@@ -236,6 +236,7 @@ impl Supervisor {
             revision,
             &mut config,
         );
+        crate::apps::apply(&self.runtime, &mut config);
         let share = crate::share::load(&self.runtime);
         crate::share::install(&mut config, share.enabled);
         let _routing = crate::share::RoutingGuard::start(Arc::clone(&self.runtime), share.enabled)?;

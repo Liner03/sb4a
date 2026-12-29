@@ -61,6 +61,10 @@ config_changes = "orientation|keyboardHidden|screenSize|uiMode|fontScale"
 name = "android.app.lib_name"
 value = "sb4a_app"
 
+# The per-app routing picker lists every installed app with its label.
+[[package.metadata.android.uses_permission]]
+name = "android.permission.QUERY_ALL_PACKAGES"
+
 [[package.metadata.android.application.activity.intent_filter]]
 actions = ["android.intent.action.MAIN"]
 categories = ["android.intent.category.LAUNCHER"]

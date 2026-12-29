@@ -182,6 +182,8 @@ sing-box，避免 `www.google.com` 被运营商 DNS 投毒成假地址。未标�
 | `share status` | 热点共享状态（enabled / running）和端口 |
 | `share on` / `off` | 开启 / 关闭热点透明转发（必要时启动或重启核心） |
 | `share refresh` | 按当前上行接口重装共享规则，不重启核心 |
+| `apps status` | 输出当前应用分流设置：`mode` 与 `packages` |
+| `apps set` | 从 stdin 读 `{"mode":"off\|allow\|exclude","packages":[…]}`，保存并重启运行中的核心 |
 | `logs` | 最近状态事件 |
 | `module` | 模块信息 |
 
@@ -189,7 +191,7 @@ sing-box，避免 `www.google.com` 被运营商 DNS 投毒成假地址。未标�
 `config export` / `config exports` 输出快照或文件列表、`ip` 输出出口信息、
 `nodes` / `delay` / `node select` / `tailscale` 输出节点或 Tailscale 数据、`sub` / `template`
 输出订阅或模板数据、`ruleset status` 输出规则集状态、`share status` 输出热点共享
-状态，以上除外）。
+状态、`apps status` / `apps set` 输出应用分流设置，以上除外）。
 
 `sb4a help` 或 `sb4a --help` 列出全部命令，`sb4a help <group>` 查看一组命令；
 `sb4a --version` 打印版本。帮助不需要 root。
@@ -262,8 +264,9 @@ sb4a share off
 顶部；点按测速或切换会收起键盘。当前行同时显示延迟和「当前」；长列表只绘制可见行，
 组内成员本身是代理组时不再显示假的「测速中」。导入页除了剪贴板还可以直接
 点选 `Download/sb4a/` 里的 `.json` 恢复；导出把当前配置快照存到同一目录。设置分为
-连接、维护、关于：连接里是开机自启、热点共享和（共享开启且核心运行时）重新应用共享
-规则；维护里是规则集和日志；关于是版本与许可证。设置里的「热点共享」开关用
+连接、Tailscale、分流、维护、关于：连接里是开机自启、热点共享和（共享开启且核心运行时）
+重新应用共享规则；Tailscale 里是状态与登录；分流里是应用分流（关闭 / 仅所选 / 排除所选分段，选择应用页按用户/系统 tab 列出应用，保存，
+对应 `sb4a apps`）；维护里是规则集和日志；关于是版本与许可证。设置里的「热点共享」开关用
 `sb4a share` 开启透明转发：连接手机热点的设备不需要设置代理，TCP / UDP 和公网 DNS
 自动进入当前配置的分流；局域网 DNS 和私网目标直连。开关在设置页停留时每 10 秒同步
 一次 `share status`，外部用 CLI 改了状态也会自动更新；共享开启且核心在运行时会出现
@@ -275,7 +278,7 @@ App。它不复制核心逻辑：启动时通过一次 `su` 拉起常驻的 `sb4
 NDJSON 在 stdin/stdout 上每秒接收状态、按 argv 执行同一二进制（不经过 shell），
 App 关闭即退出。界面只负责状态、启动/停止/重启、配置切换、
 节点选择与订阅管理、从剪贴板或文件导入、导出配置、出口 IP、节点延迟、开机自启开关、
-规则集状态与更新、流量、核心内存和日志。PID 和配置 revision 不展示。绿色是
+规则集状态与更新、按 App 分流、流量、核心内存和日志。PID 和配置 revision 不展示。绿色是
 sb4a 的品牌色，按 Material 3 的 primary / primary-container 角色使用。
 
 ```sh
@@ -298,6 +301,53 @@ revision 前 12 位，同一份配置重复导出会覆盖同一个文件；`con
 配置并切换过去，原有配置保留；内容完全相同的快照会复用已有配置而不是重复一份。
 单个文件上限 8 MiB（与剪贴板导入一致）。App 的导入页直接列出这个目录，点一下
 文件即可导入。
+
+## 按 App 分流
+
+`apps set` 接受 `off` / `allow` / `exclude` 三种模式：`allow` 只让选中的应用经过
+核心，`exclude` 让选中的应用绕过核心直连。设置保存在 `/data/adb/sb4a/apps.json`，
+不改写快照，对当前和之后切换的所有配置都生效。
+
+实现走内核的 UID 策略路由，不做逐包过滤：核心启动时，supervisor 从
+`/data/system/packages.list` 把包名解析成各 Android 用户下的 UID，写进 TUN 入站的
+`include_uid` / `exclude_uid`；sing-box（sing-tun）据此生成按 UID 的 `ip rule`，
+被排除的 App 的连接不进入 TUN。`allow` 的 `include_uid` 还会带上 UID 0（核心自身）：
+sing-tun 的 system / mixed 栈用核心的本地 TCP listener 终结连接，UID 0 被排除时
+SYN-ACK 会绕过 TUN，连接无法建立。匹配由内核完成，不增加常驻耗电；被排除的 App
+少了 TUN 往返，反而更省。前提是配置里有 `type: "tun"` 且 `auto_route: true`。
+
+几点限制：
+
+- 保存会重启正在运行的核心；安装或卸载 App 后 UID 可能变化，重新保存或重启核心
+  才会刷新规则。
+- 系统 DNS 仍由模块全局接管（Android 的 DNS 查询由 netd 代发，不带 App UID），
+  所以被排除的 App 的域名查询仍进入 TUN、按配置的 DNS 规则解析，只是连接绕过核心。
+  如果它的 CDN 域名不在 `geosite:cn` 里，仍会被 remote DNS 解析成代理出口附近的
+  IP，然后由 App 直连——媒体加载问题可能依旧存在。
+- `allow` 模式至少需要一个包名；解析不到任何 UID 时按 fail-closed 处理（没有 App
+  经过核心）。`exclude` 模式解析不到时保持全量经过核心。两种情况都会记录
+  `apps_unresolved` 事件；当前配置没有 `auto_route: true` 的 TUN 入站时不会注入 UID
+  规则，并记录 `apps_no_tun`。
+- `apps.json` 上限 64 KiB；包名在 `packages.list` 里找不到时跳过。
+- HyperOS / MIUI 默认可能拒绝 App 读取应用列表（「获取应用列表」权限），此时应用
+  列表里只有 sb4a 自己，页面会提示；在系统设置里允许后刷新即可。
+
+App 设置页的「应用分流」页第一层很简洁：与配置页同款的「关闭 / 仅所选 / 排除所选」
+分段控件和一行说明；选「关闭」时只显示这些（保存过其它模式时多一个全宽「保存」）。
+选「仅所选」或「排除所选」后，显示警告、「已选应用 · N」行（用户 / 系统内置 / 未安装
+数量，点按进入「选择应用」二级页）以及「保存」按钮；排除模式下「排除国内应用 · N」
+和「保存」并排。保存成功用 toast 提示，不占页面空间；有未保存的更改时点返回会提示，
+草稿保留到下次进入。「选择应用」页顶部固定：与配置页同款下划线 tab「用户应用 · N /
+系统内置 · N」、搜索框，以及一行「已选 K」和（排除模式下）紧凑的「排除国内应用 · N」
+chip；右上角「清空」清空草稿选择。列表内部滚动，切换 tab、搜索或重新进入都回到顶部。
+「排除国内应用」把带中文名称或已知国内包名的应用（启发式，可再手动调整）加入已选而
+不覆盖原有选择，对应 `sb4a apps set`。`apps status`
+额外返回 `applicable`（当前配置
+是否有开启 `auto_route` 的 TUN 入站）和 `resolved`（所选包名在 `packages.list`
+里匹配到的个数）。`applicable=false` 时设置页摘要与应用分流页提示「当前配置不支持」；
+`resolved` 少于所选数时页面警告有应用未匹配到 UID；`仅所选` 没有已安装应用时
+禁用保存。保存失败会保留错误提示并显示在设置页；恢复旧设置也失败时 CLI 返回
+`apps_restore_failed`。
 
 ## 热点共享（透明转发）
 
@@ -645,8 +695,8 @@ bash scripts/test-integration.sh   # 端到端（假 core）
 `status` 会校验记录里的 PID 是否真的还活着。被 `SIGKILL` 的 supervisor
 会留下陈旧的 `connected`，`status` 读到这样的记录会当场修正并写回磁盘。
 
-错误码共 61 个，都是稳定的短字符串（如 `config_invalid`、
-`ruleset_fetch_failed`、`share_routing_failed`、`dns_routing_failed`、`revision_conflict`）。错误码绝不携带原始文本或
+错误码共 68 个，都是稳定的短字符串（如 `config_invalid`、
+`ruleset_fetch_failed`、`share_routing_failed`、`apps_restore_failed`、`dns_routing_failed`、`revision_conflict`）。错误码绝不携带原始文本或
 凭据——核心的真实报错在 `runtime/check.log` 和 `runtime/core.log` 里。
 
 ---
@@ -670,6 +720,8 @@ bash scripts/test-integration.sh   # 端到端（假 core）
 - 热点共享：在当前运行配置上追加 TPROXY 入站和防火墙 / policy routing，热点设备
   无需设置代理，TCP / UDP（局域网 DNS 直连，公网 DNS 劫持）透明分流；IPv4 必须，
   IPv6 为 best-effort
+- 按 App 分流：关闭 / 仅所选 / 排除所选，设置存 `apps.json`；核心启动时解析为 UID
+  并注入 TUN，由 sing-tun 生成内核 UID 路由规则
 - 配置回滚
 - 开机自启（真实重启验证过）
 
