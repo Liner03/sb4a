@@ -573,10 +573,11 @@ sb4a apps
 `apps status` prints {\"mode\",\"packages\"}.
 `apps set` reads {\"mode\":\"off|allow|exclude\",\"packages\":[...]} from stdin.
 `allow` sends only the listed apps through the core; `exclude` lets them
-bypass it. A running core restarts so the TUN UID rules take effect; after
-installing or removing an app, save again or restart the core to refresh the
-resolved UIDs. Excluded apps still use the config DNS because the system DNS
-is hijacked globally; only their connections bypass the core.
+bypass it. `allow` requires at least one package. A running core restarts so
+the TUN UID rules take effect; after installing or removing an app, save again
+or restart the core to refresh the resolved UIDs. Excluded apps still use the
+config DNS because the system DNS is hijacked globally; only their connections
+bypass the core.
 ";
 
 const HELP_SERVICE: &str = "\

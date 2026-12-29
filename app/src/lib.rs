@@ -522,6 +522,9 @@ struct InstalledApp {
     package: String,
     label: String,
     system: bool,
+    /// Saved in apps.json but not installed for the current user.
+    stale: bool,
+    search: String,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -546,73 +549,85 @@ fn installed_apps(app: &AndroidApp) -> Result<Vec<InstalledApp>, String> {
         .map_err(|_| "无法读取应用列表".to_owned())?;
     let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
     let result = (|| -> jni::errors::Result<Vec<InstalledApp>> {
-        let pm = env
-            .call_method(
-                &activity,
-                "getPackageManager",
-                "()Landroid/content/pm/PackageManager;",
-                &[],
-            )?
-            .l()?;
-        let list = env
-            .call_method(
-                &pm,
-                "getInstalledApplications",
-                "(I)Ljava/util/List;",
-                &[jni::objects::JValue::Int(0)],
-            )?
-            .l()?;
-        let size = env.call_method(&list, "size", "()I", &[])?.i()?;
-        let mut apps = Vec::with_capacity(size.max(0) as usize);
-        for index in 0..size {
-            let entry = env.with_local_frame(8, |env| -> jni::errors::Result<InstalledApp> {
-                let info = env
-                    .call_method(
-                        &list,
-                        "get",
-                        "(I)Ljava/lang/Object;",
-                        &[jni::objects::JValue::Int(index)],
-                    )?
-                    .l()?;
-                let package_obj = env
-                    .get_field(&info, "packageName", "Ljava/lang/String;")?
-                    .l()?;
-                let package_str = jni::objects::JString::from(package_obj);
-                let package: String = env.get_string(&package_str)?.into();
-                let label_obj = env
-                    .call_method(
-                        &pm,
-                        "getApplicationLabel",
-                        "(Landroid/content/pm/ApplicationInfo;)Ljava/lang/CharSequence;",
-                        &[jni::objects::JValue::Object(&info)],
-                    )?
-                    .l()?;
-                let label = if label_obj.is_null() {
-                    package.clone()
-                } else {
-                    let label_str = env
-                        .call_method(
-                            &label_obj,
-                            "toString",
-                            "()Ljava/lang/String;",
-                            &[],
-                        )?
-                        .l()?;
-                    let label_str = jni::objects::JString::from(label_str);
-                    env.get_string(&label_str)
-                        .map(|value| value.into())
-                        .unwrap_or_else(|_| package.clone())
-                };
-                let flags = env.get_field(&info, "flags", "I")?.i()?;
-                Ok(InstalledApp {
-                    package,
-                    label,
-                    system: flags & 1 != 0,
-                })
-            })?;
-            apps.push(entry);
-        }
-        Ok(apps)
+        env.with_local_frame(16, |env| -> jni::errors::Result<Vec<InstalledApp>> {
+            let pm = env
+                .call_method(
+                    &activity,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )?
+                .l()?;
+            let list = env
+                .call_method(
+                    &pm,
+                    "getInstalledApplications",
+                    "(I)Ljava/util/List;",
+                    &[jni::objects::JValue::Int(0)],
+                )?
+                .l()?;
+            let size = env.call_method(&list, "size", "()I", &[])?.i()?;
+            let mut apps = Vec::with_capacity(size.max(0) as usize);
+            for index in 0..size {
+                let entry =
+                    env.with_local_frame(8, |env| -> jni::errors::Result<InstalledApp> {
+                        let info = env
+                            .call_method(
+                                &list,
+                                "get",
+                                "(I)Ljava/lang/Object;",
+                                &[jni::objects::JValue::Int(index)],
+                            )?
+                            .l()?;
+                        let package_obj = env
+                            .get_field(&info, "packageName", "Ljava/lang/String;")?
+                            .l()?;
+                        let package_str = jni::objects::JString::from(package_obj);
+                        let package: String = env.get_string(&package_str)?.into();
+                        let label_obj = env
+                            .call_method(
+                                &pm,
+                                "getApplicationLabel",
+                                "(Landroid/content/pm/ApplicationInfo;)Ljava/lang/CharSequence;",
+                                &[jni::objects::JValue::Object(&info)],
+                            )?
+                            .l()?;
+                        let label = if label_obj.is_null() {
+                            package.clone()
+                        } else {
+                            let label_str = env
+                                .call_method(
+                                    &label_obj,
+                                    "toString",
+                                    "()Ljava/lang/String;",
+                                    &[],
+                                )?
+                                .l()?;
+                            let label_str = jni::objects::JString::from(label_str);
+                            match env.get_string(&label_str) {
+                                Ok(value) => value.into(),
+                                Err(_) => {
+                                    let _ = env.exception_clear();
+                                    package.clone()
+                                }
+                            }
+                        };
+                        // ApplicationInfo.FLAG_SYSTEM
+                        let flags = env.get_field(&info, "flags", "I")?.i()?;
+                        let search =
+                            format!("{} {}", label.to_lowercase(), package.to_lowercase());
+                        Ok(InstalledApp {
+                            package,
+                            label,
+                            system: flags & 1 != 0,
+                            stale: false,
+                            search,
+                        })
+                    })?;
+                apps.push(entry);
+            }
+            Ok(apps)
+        })
     })();
     std::mem::forget(activity);
     match result {
@@ -1671,15 +1686,20 @@ impl Sb4aApp {
                 if result.success {
                     match parse_app_filter(&result.stdout) {
                         Ok(filter) => {
-                            self.apps_mode = if matches!(
-                                filter.mode.as_str(),
-                                "allow" | "exclude"
-                            ) {
-                                filter.mode.clone()
-                            } else {
-                                "off".to_owned()
-                            };
-                            self.apps_selected = filter.packages.iter().cloned().collect();
+                            // A refresh must not wipe edits the user has not
+                            // saved yet.
+                            if !self.apps_dirty() {
+                                self.apps_mode = if matches!(
+                                    filter.mode.as_str(),
+                                    "allow" | "exclude"
+                                ) {
+                                    filter.mode.clone()
+                                } else {
+                                    "off".to_owned()
+                                };
+                                self.apps_selected =
+                                    filter.packages.iter().cloned().collect();
+                            }
                             self.apps_saved = Some(filter);
                             self.apps_error = None;
                         }
@@ -1699,18 +1719,24 @@ impl Sb4aApp {
                             self.apps_mode = filter.mode.clone();
                             self.apps_selected = filter.packages.iter().cloned().collect();
                             self.apps_saved = Some(filter);
+                            self.apps_error = None;
+                            self.apps_notice = Some("应用分流已保存".to_owned());
                         }
-                        Err(_) => {}
+                        Err(err) => {
+                            self.apps_notice = None;
+                            self.apps_error = Some(err);
+                        }
                     }
-                    self.apps_error = None;
-                    self.apps_notice = Some("应用分流已保存，运行中的核心已重启".to_owned());
                     self.request_status();
                 } else {
                     self.apps_notice = None;
-                    self.apps_error = Some(unknown_error_text(
-                        &cli_error(&result),
-                        "应用分流保存失败",
-                    ));
+                    let code = cli_error(&result);
+                    self.apps_error = Some(match code.as_str() {
+                        "core_start_failed" | "startup_timeout" => {
+                            "核心启动失败，已恢复原设置".to_owned()
+                        }
+                        _ => unknown_error_text(&code, "应用分流保存失败"),
+                    });
                 }
             }
             Pending::TailscaleExit => {
@@ -2023,6 +2049,17 @@ impl Sb4aApp {
 
     fn refresh_apps(&mut self, ctx: &egui::Context) {
         self.spawn(ctx, Pending::AppsStatus, bridge_args(&["apps", "status"]));
+    }
+
+    fn apps_dirty(&self) -> bool {
+        self.apps_saved.as_ref().is_some_and(|saved| {
+            saved.mode != self.apps_mode
+                || saved.packages.len() != self.apps_selected.len()
+                || saved
+                    .packages
+                    .iter()
+                    .any(|package| !self.apps_selected.contains(package))
+        })
     }
 
     fn reload_installed_apps(&mut self) {
@@ -2746,6 +2783,10 @@ impl Sb4aApp {
             }
             UiAction::ToggleApp(package) => {
                 if !self.apps_selected.remove(&package) {
+                    if self.apps_selected.len() >= 512 {
+                        self.show_toast("最多选择 512 个应用");
+                        return;
+                    }
                     self.apps_selected.insert(package);
                 }
                 self.apps_error = None;
@@ -3014,14 +3055,15 @@ impl App for Sb4aApp {
         let show_rulesets = self.show_rulesets;
         let show_apps = self.show_apps;
         let show_import = self.show_import;
-        let apps_installed = self.apps_installed.clone();
+        let apps_installed = std::mem::take(&mut self.apps_installed);
         let apps_installed_error = self.apps_installed_error.clone();
         let apps_saved = self.apps_saved.clone();
-        let apps_loading = self.pending == Some(Pending::AppsStatus);
+        let apps_loading =
+            self.refresh_apps_next || self.pending == Some(Pending::AppsStatus);
         let apps_saving = self.pending == Some(Pending::AppsSet);
         let apps_error = self.apps_error.clone();
         let apps_notice = self.apps_notice.clone();
-        let mut apps_mode = self.apps_mode.clone();
+        let apps_mode = self.apps_mode.clone();
         let mut apps_selected = std::mem::take(&mut self.apps_selected);
         let mut apps_query = self.apps_query.clone();
         let profiles = self.profiles.clone();
@@ -3564,7 +3606,7 @@ impl App for Sb4aApp {
                                                 apps_saved.as_ref(),
                                                 apps_loading,
                                                 apps_saving,
-                                                &mut apps_mode,
+                                                &apps_mode,
                                                 &mut apps_selected,
                                                 &mut apps_query,
                                                 controls_enabled,
@@ -3634,10 +3676,8 @@ impl App for Sb4aApp {
             });
 
         self.search_index = search_index;
+        self.apps_installed = apps_installed;
         self.apps_selected = apps_selected;
-        if apps_mode != self.apps_mode {
-            self.apps_mode = apps_mode;
-        }
         if apps_query != self.apps_query {
             self.apps_query = apps_query;
         }
@@ -6269,12 +6309,13 @@ fn apps_page(
     saved: Option<&AppFilter>,
     loading: bool,
     saving: bool,
-    mode: &mut String,
+    mode: &str,
     selected: &mut HashSet<String>,
     query: &mut String,
     enabled: bool,
     action: &mut Option<UiAction>,
 ) {
+    let interactive = enabled && !saving && !loading;
     ui.add_space(4.0);
     section_header(ui, p, "模式");
     let modes = [
@@ -6293,30 +6334,31 @@ fn apps_page(
             egui::pos2(row.left() + index as f32 * (width + gap), row.top() + 4.0),
             egui::vec2(width, 32.0),
         );
-        let active = mode.as_str() == *value;
+        let active = mode == *value;
         let id = format!("apps-mode-{value}");
-        if chip_button(ui, p, rect, label, active, enabled && !saving, &id).clicked() && !active {
+        if chip_button(ui, p, rect, label, active, interactive, &id).clicked() && !active {
             *action = Some(UiAction::SetAppsMode((*value).to_owned()));
         }
     }
     ui.add_space(8.0);
-    let hint = match mode.as_str() {
+    let hint = match mode {
         "allow" => "只有选中的应用经过核心；其他应用直连。",
         "exclude" => "选中的应用绕过核心直连；其他应用经过核心。",
         _ => "关闭：所有应用经过核心。",
     };
     ui.label(
-        egui::RichText::new(hint)
+        egui::RichText::new(format!("{hint}系统 DNS 仍按配置规则解析。"))
             .size(12.0)
             .color(p.on_page_variant),
     );
     ui.add_space(10.0);
     let dirty = saved.is_some_and(|saved| {
-        saved.mode != *mode
+        saved.mode != mode
             || saved.packages.len() != selected.len()
             || saved.packages.iter().any(|package| !selected.contains(package))
     });
-    let can_save = enabled && !saving && (saved.is_some() || !loading);
+    let allow_empty = mode == "allow" && selected.is_empty();
+    let can_save = interactive && saved.is_some() && !allow_empty;
     if full_button(
         ui,
         p,
@@ -6330,14 +6372,17 @@ fn apps_page(
         *action = Some(UiAction::SaveApps);
     }
     ui.add_space(4.0);
+    let note = if allow_empty {
+        "仅所选至少需要选择一个应用。"
+    } else if dirty {
+        "有未保存的更改。保存会重启正在运行的核心。"
+    } else {
+        "保存会重启正在运行的核心；安装或卸载应用后请重新打开本页再保存，以刷新 UID 规则。"
+    };
     ui.label(
-        egui::RichText::new(if dirty {
-            "有未保存的更改。保存会重启正在运行的核心。"
-        } else {
-            "保存会重启正在运行的核心；安装或卸载应用后请重新打开本页再保存，以刷新 UID 规则。"
-        })
-        .size(11.0)
-        .color(p.on_page_variant),
+        egui::RichText::new(note)
+            .size(11.0)
+            .color(p.on_page_variant),
     );
     ui.add_space(10.0);
 
@@ -6345,15 +6390,31 @@ fn apps_page(
         error_banner(ui, p, err);
         ui.add_space(12.0);
     }
-    let apps = installed.unwrap_or(&[]);
+    let installed_loaded = installed.is_some();
+    let mut apps: Vec<InstalledApp> = installed.unwrap_or(&[]).to_vec();
+    let mut stale: Vec<String> = selected
+        .iter()
+        .filter(|package| !apps.iter().any(|app| &app.package == *package))
+        .cloned()
+        .collect();
+    stale.sort();
+    for package in stale {
+        apps.push(InstalledApp {
+            label: package.clone(),
+            search: package.to_lowercase(),
+            package,
+            system: false,
+            stale: true,
+        });
+    }
     if apps.is_empty() {
         tailscale_empty(
             ui,
             p,
-            if installed.is_none() {
-                "正在读取应用列表…"
-            } else {
+            if installed_loaded {
                 "没有读取到应用"
+            } else {
+                "正在读取应用列表…"
             },
             "应用列表来自 Android PackageManager。",
         );
@@ -6364,11 +6425,7 @@ fn apps_page(
     let needle = query.trim().to_lowercase();
     let filtered: Vec<&InstalledApp> = apps
         .iter()
-        .filter(|app| {
-            needle.is_empty()
-                || app.label.to_lowercase().contains(&needle)
-                || app.package.to_lowercase().contains(&needle)
-        })
+        .filter(|app| needle.is_empty() || app.search.contains(&needle))
         .collect();
     let note = if dirty {
         format!("已选 {} · 未保存", selected.len())
@@ -6408,14 +6465,14 @@ fn apps_page(
             rows,
             app,
             selected.contains(&app.package),
-            enabled && !saving,
+            interactive,
             action,
         );
     }
     ui.add_space(14.0);
 }
 
-fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) -> bool {
+fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
     ui.painter()
@@ -6435,7 +6492,6 @@ fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) -> bool
             .align(egui::Align2::LEFT_CENTER)
             .desired_width(text_rect.width()),
     );
-    let mut changed = response.changed();
     if query.is_empty() && !response.has_focus() {
         ui.painter().text(
             egui::pos2(text_rect.left(), rect.center().y),
@@ -6467,10 +6523,8 @@ fn apps_search_field(ui: &mut egui::Ui, p: &Palette, query: &mut String) -> bool
         draw_close(ui.painter(), clear.center(), 6.0, p.on_page_variant);
         if response.clicked() {
             query.clear();
-            changed = true;
         }
     }
-    changed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6498,12 +6552,13 @@ fn app_row(
     let text_x = rect.left() + 16.0;
     let right_width = 64.0;
     let max_width = (rect.width() - 32.0 - right_width).max(80.0);
-    let label = if app.label.trim().is_empty() {
+    let raw = if app.label.trim().is_empty() {
         app.package.as_str()
     } else {
         app.label.as_str()
     };
-    let (label, font) = fit_text(ui, label, 15.0, 12.0, max_width);
+    let label = display_tag(raw);
+    let (label, font) = fit_text(ui, &label, 15.0, 12.0, max_width);
     text_semibold(
         ui.painter(),
         egui::pos2(text_x, rect.center().y - 10.0),
@@ -6512,7 +6567,9 @@ fn app_row(
         p.on_page,
         egui::Align2::LEFT_CENTER,
     );
-    let subtitle = if app.system {
+    let subtitle = if app.stale {
+        format!("{} · 未安装或已移除", app.package)
+    } else if app.system {
         format!("{} · 系统应用", app.package)
     } else {
         app.package.clone()
@@ -8774,14 +8831,19 @@ fn draw_profile_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Co
 }
 
 fn draw_apps_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let size = rect.width() * 0.32;
+    let size = rect.width() * 0.34;
     let gap = rect.width() * 0.14;
+    let total = size * 2.0 + gap;
+    let origin = egui::pos2(
+        rect.center().x - total / 2.0,
+        rect.center().y - total / 2.0,
+    );
     let stroke = egui::Stroke::new(1.4, color);
     for row in 0..2 {
         for column in 0..2 {
             let min = egui::pos2(
-                rect.left() + column as f32 * (size + gap),
-                rect.top() + row as f32 * (size + gap),
+                origin.x + column as f32 * (size + gap),
+                origin.y + row as f32 * (size + gap),
             );
             let cell = egui::Rect::from_min_size(min, egui::vec2(size, size));
             painter.rect_stroke(
