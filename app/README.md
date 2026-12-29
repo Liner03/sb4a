@@ -57,9 +57,15 @@ JSON it prints. The module and the CLI stay the source of truth.
   are read-only. Group tags from subscriptions often carry emoji; the bundled
   fonts have no outline emoji, so emoji are stripped for display while the
   original tag is still sent to the CLI.
-- **设置** has four sections. 连接 holds the autostart switch, the 热点共享
+- **设置** has five sections. 连接 holds the autostart switch, the 热点共享
   switch and, when sharing is on and the core is connected, a 重新应用共享规则
-  row. The Tailscale section's 状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
+  row. 分流 holds 应用分流: a page listing installed apps (labels via
+  PackageManager, system apps last, searchable) with three modes — 关闭 / 仅所选
+  / 排除所选 — and a 保存 button that sends `{"mode","packages"}` to
+  `sb4a apps set`. The subtitle shows the saved mode and package count; saving
+  restarts a running core so the TUN UID rules take effect, and the page says
+  to save again after installing or removing an app. The Tailscale section's
+  状态与登录 row opens the Tailscale page. 维护 holds the 规则集 page and the
   日志 page. 关于 shows the app version and license. The logs open as a
   second-level page with a back button and the Android system back action; on a
   root page the system back action exits the app. The ruleset page lists what

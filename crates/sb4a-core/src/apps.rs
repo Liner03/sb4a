@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Per-app routing filter.
+//!
+//! The stored choice never touches the snapshot: at core start the supervisor
+//! resolves the selected package names to Android UIDs from
+//! `/data/system/packages.list` and writes them into the TUN inbound's
+//! `include_uid` / `exclude_uid`. sing-box turns those into UID policy-routing
+//! rules in the kernel, so excluded apps never enter the TUN and there is no
+//! per-packet userspace cost.
+
+use crate::error::{self, Code};
+use crate::runtime::Runtime;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+const SCHEMA_VERSION: i32 = 1;
+const MAX_STORE_BYTES: u64 = 64 << 10;
+const MAX_PACKAGES: usize = 512;
+const MAX_PACKAGE_LEN: usize = 200;
+const PACKAGES_LIST: &str = "/data/system/packages.list";
+const USER_DIR: &str = "/data/user";
+const UID_PER_USER: u32 = 100_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Off,
+    Allow,
+    Exclude,
+}
+
+/// Wire shape shared by `apps status`, `apps set` and `apps.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub packages: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Store {
+    #[serde(rename = "schemaVersion", default = "schema_version")]
+    schema_version: i32,
+    #[serde(default)]
+    mode: Mode,
+    #[serde(default)]
+    packages: Vec<String>,
+}
+
+fn schema_version() -> i32 {
+    SCHEMA_VERSION
+}
+
+pub fn load(runtime: &Runtime) -> Settings {
+    crate::atomic::read_json::<Store>(&runtime.path(&["apps.json"]), MAX_STORE_BYTES)
+        .ok()
+        .filter(|store| store.schema_version == SCHEMA_VERSION)
+        .map(|store| Settings {
+            mode: store.mode,
+            packages: store.packages,
+        })
+        .unwrap_or_default()
+}
+
+pub fn save(runtime: &Runtime, settings: &Settings) -> Result<(), Code> {
+    crate::atomic::write_json(
+        &runtime.path(&["apps.json"]),
+        &Store {
+            schema_version: SCHEMA_VERSION,
+            mode: settings.mode,
+            packages: settings.packages.clone(),
+        },
+    )
+    .map_err(|_| error::STATE_WRITE_FAILED)
+}
+
+/// Parse and validate the JSON accepted by `apps set`.
+pub fn parse(raw: &str) -> Result<Settings, Code> {
+    let input: Settings = serde_json::from_str(raw).map_err(|_| error::APPS_INVALID)?;
+    normalize(input)
+}
+
+fn normalize(input: Settings) -> Result<Settings, Code> {
+    let mut packages = Vec::new();
+    for package in input.packages {
+        let package = package.trim().to_owned();
+        if !valid_package(&package) || packages.len() >= MAX_PACKAGES {
+            return Err(error::APPS_INVALID);
+        }
+        if !packages.contains(&package) {
+            packages.push(package);
+        }
+    }
+    Ok(Settings {
+        mode: input.mode,
+        packages,
+    })
+}
+
+/// Android package names: at least two dot-separated segments, each starting
+/// with a letter or underscore and made of ASCII letters, digits or `_`.
+pub fn valid_package(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_PACKAGE_LEN {
+        return false;
+    }
+    let mut segments = 0;
+    for segment in name.split('.') {
+        segments += 1;
+        let bytes = segment.as_bytes();
+        let Some(first) = bytes.first() else {
+            return false;
+        };
+        if !(first.is_ascii_alphabetic() || *first == b'_') {
+            return false;
+        }
+        if !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            return false;
+        }
+    }
+    segments >= 2
+}
+
+/// Add the stored filter to every TUN inbound of the effective config.
+pub fn apply(runtime: &Runtime, config: &mut Value) {
+    let settings = load(runtime);
+    if settings.mode == Mode::Off || settings.packages.is_empty() {
+        return;
+    }
+    let uids = resolve(&settings.packages);
+    apply_uids(&settings.mode, &uids, config);
+}
+
+fn apply_uids(mode: &Mode, uids: &[u32], config: &mut Value) {
+    if uids.is_empty() {
+        return;
+    }
+    let key = match mode {
+        Mode::Allow => "include_uid",
+        Mode::Exclude => "exclude_uid",
+        Mode::Off => return,
+    };
+    let Some(inbounds) = config.get_mut("inbounds").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for inbound in inbounds {
+        let Some(map) = inbound.as_object_mut() else {
+            continue;
+        };
+        if map.get("type").and_then(Value::as_str) != Some("tun") {
+            continue;
+        }
+        let mut merged: Vec<u64> = map
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        for uid in uids {
+            let uid = u64::from(*uid);
+            if !merged.contains(&uid) {
+                merged.push(uid);
+            }
+        }
+        map.insert(
+            key.to_owned(),
+            Value::Array(merged.into_iter().map(Value::from).collect()),
+        );
+    }
+}
+
+/// Resolve package names to UIDs for every Android user on this device.
+pub fn resolve(packages: &[String]) -> Vec<u32> {
+    let list = std::fs::read_to_string(PACKAGES_LIST).unwrap_or_default();
+    resolve_from(packages, &list, &android_users())
+}
+
+fn resolve_from(packages: &[String], list: &str, users: &[u32]) -> Vec<u32> {
+    let wanted: BTreeSet<&str> = packages.iter().map(String::as_str).collect();
+    let mut app_ids: Vec<u32> = Vec::new();
+    for line in list.lines() {
+        let mut fields = line.split_whitespace();
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        if !wanted.contains(name) {
+            continue;
+        }
+        let Some(app_id) = fields.next().and_then(|id| id.parse::<u32>().ok()) else {
+            continue;
+        };
+        if app_id == 0 || app_id >= UID_PER_USER {
+            continue;
+        }
+        if !app_ids.contains(&app_id) {
+            app_ids.push(app_id);
+        }
+    }
+    let mut uids = Vec::new();
+    for app_id in app_ids {
+        for user in users {
+            let uid = user.saturating_mul(UID_PER_USER).saturating_add(app_id);
+            if !uids.contains(&uid) {
+                uids.push(uid);
+            }
+        }
+    }
+    uids.sort_unstable();
+    uids
+}
+
+fn android_users() -> Vec<u32> {
+    let mut users: Vec<u32> = std::fs::read_dir(USER_DIR)
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if users.is_empty() {
+        users.push(0);
+    }
+    users.sort_unstable();
+    users.dedup();
+    users
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn temp_runtime(name: &str) -> Runtime {
+        let dir: PathBuf =
+            std::env::temp_dir().join(format!("sb4a-apps-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Runtime::new(&dir, &dir)
+    }
+
+    #[test]
+    fn package_names_are_validated() {
+        assert!(valid_package("com.sankuai.meituan"));
+        assert!(valid_package("com.example_1.app2"));
+        assert!(!valid_package("meituan"));
+        assert!(!valid_package("com..meituan"));
+        assert!(!valid_package(".com.meituan"));
+        assert!(!valid_package("com.1meituan"));
+        assert!(!valid_package("com.mei tuan"));
+        assert!(!valid_package("com.meituan;rm"));
+        assert!(!valid_package(&"a".repeat(MAX_PACKAGE_LEN + 1)));
+    }
+
+    #[test]
+    fn parse_dedupes_and_rejects_bad_input() {
+        let settings =
+            parse(r#"{"mode":"allow","packages":["com.a.b","com.a.b"," com.c.d "]}"#).unwrap();
+        assert_eq!(settings.mode, Mode::Allow);
+        assert_eq!(settings.packages, vec!["com.a.b", "com.c.d"]);
+
+        assert_eq!(parse("not json").unwrap_err(), error::APPS_INVALID);
+        assert_eq!(
+            parse(r#"{"mode":"allow","extra":1}"#).unwrap_err(),
+            error::APPS_INVALID
+        );
+        assert_eq!(
+            parse(r#"{"mode":"only","packages":[]}"#).unwrap_err(),
+            error::APPS_INVALID
+        );
+        assert_eq!(
+            parse(r#"{"mode":"exclude","packages":["bad name"]}"#).unwrap_err(),
+            error::APPS_INVALID
+        );
+        let too_many: Vec<String> = (0..=MAX_PACKAGES)
+            .map(|index| format!("com.example.app{index}"))
+            .collect();
+        let raw = serde_json::json!({"mode": "allow", "packages": too_many}).to_string();
+        assert_eq!(parse(&raw).unwrap_err(), error::APPS_INVALID);
+    }
+
+    #[test]
+    fn resolve_maps_users_and_ignores_unknown_packages() {
+        let list = "\
+com.sankuai.meituan 10123 0 /data/user/0/com.sankuai.meituan default
+com.tencent.mm 10124 0 /data/user/0/com.tencent.mm default
+com.bad.zero 0 0 /data/user/0/com.bad.zero default
+com.bad.huge 100000 0 /data/user/0/com.bad.huge default
+";
+        let packages = vec![
+            "com.sankuai.meituan".to_owned(),
+            "com.tencent.mm".to_owned(),
+            "com.missing.app".to_owned(),
+            "com.bad.zero".to_owned(),
+            "com.bad.huge".to_owned(),
+        ];
+        assert_eq!(
+            resolve_from(&packages, list, &[0, 10]),
+            vec![10123, 10124, 10 * 100_000 + 10123, 10 * 100_000 + 10124]
+        );
+        assert_eq!(resolve_from(&packages, list, &[0]), vec![10123, 10124]);
+    }
+
+    #[test]
+    fn apply_uids_only_touches_tun_inbounds() {
+        let mut config = json!({
+            "inbounds": [
+                {"type": "mixed", "tag": "mixed"},
+                {"type": "tun", "tag": "tun-in", "include_uid": [1000]}
+            ],
+            "route": {"final": "proxy"}
+        });
+        apply_uids(&Mode::Allow, &[10123], &mut config);
+        assert_eq!(config["inbounds"][0].get("include_uid"), None);
+        assert_eq!(config["inbounds"][1]["include_uid"], json!([1000, 10123]));
+        assert_eq!(config["inbounds"][1].get("exclude_uid"), None);
+
+        let mut excluded = json!({"inbounds": [{"type": "tun"}]});
+        apply_uids(&Mode::Exclude, &[10123], &mut excluded);
+        assert_eq!(excluded["inbounds"][0]["exclude_uid"], json!([10123]));
+        assert_eq!(excluded["inbounds"][0].get("include_uid"), None);
+    }
+
+    #[test]
+    fn apply_is_a_noop_without_a_mode_or_tun() {
+        let mut config = json!({"inbounds": [{"type": "tun"}]});
+        apply_uids(&Mode::Off, &[10123], &mut config);
+        assert_eq!(config, json!({"inbounds": [{"type": "tun"}]}));
+
+        apply_uids(&Mode::Allow, &[], &mut config);
+        assert_eq!(config, json!({"inbounds": [{"type": "tun"}]}));
+
+        let mut no_tun = json!({"inbounds": [{"type": "mixed"}]});
+        apply_uids(&Mode::Allow, &[10123], &mut no_tun);
+        assert_eq!(no_tun, json!({"inbounds": [{"type": "mixed"}]}));
+    }
+
+    #[test]
+    fn store_round_trips() {
+        let runtime = temp_runtime("roundtrip");
+        assert_eq!(load(&runtime), Settings::default());
+        let settings = Settings {
+            mode: Mode::Exclude,
+            packages: vec!["com.sankuai.meituan".to_owned()],
+        };
+        save(&runtime, &settings).unwrap();
+        assert_eq!(load(&runtime), settings);
+        let _ = std::fs::remove_dir_all(runtime.root());
+    }
+
+    #[test]
+    fn corrupt_store_falls_back_to_off() {
+        let runtime = temp_runtime("corrupt");
+        std::fs::write(runtime.path(&["apps.json"]), b"{not json").unwrap();
+        assert_eq!(load(&runtime), Settings::default());
+        let _ = std::fs::remove_dir_all(runtime.root());
+    }
+}

@@ -70,6 +70,7 @@ fn main() {
         }
         [group, action, ..] if group == "node" && action == "select" => true,
         [command, ..] if command == "tailscale" => true,
+        [command, ..] if command == "apps" => true,
         _ => false,
     };
     if raw {
@@ -470,6 +471,10 @@ Hotspot sharing:
   share on | off            enable or disable transparent sharing
   share refresh             reinstall rules for the current uplink
 
+Per-app routing:
+  apps status               print the app filter as JSON
+  apps set                  read {\"mode\",\"packages\"} from stdin and apply
+
 Run `sb4a help <group>` for one group.
 ";
 
@@ -559,6 +564,21 @@ when it cannot apply. If the old rules cannot be replaced, the core is stopped
 so hotspot clients are not left silently unproxied.
 ";
 
+const HELP_APPS: &str = "\
+sb4a apps
+
+  apps status
+  apps set
+
+`apps status` prints {\"mode\",\"packages\"}.
+`apps set` reads {\"mode\":\"off|allow|exclude\",\"packages\":[...]} from stdin.
+`allow` sends only the listed apps through the core; `exclude` lets them
+bypass it. A running core restarts so the TUN UID rules take effect; after
+installing or removing an app, save again or restart the core to refresh the
+resolved UIDs. Excluded apps still use the config DNS because the system DNS
+is hijacked globally; only their connections bypass the core.
+";
+
 const HELP_SERVICE: &str = "\
 sb4a service
 
@@ -636,6 +656,7 @@ fn group_help(topic: &str) -> Option<&'static str> {
         "tailscale" => HELP_TAILSCALE,
         "ruleset" => HELP_RULESET,
         "share" => HELP_SHARE,
+        "apps" => HELP_APPS,
         "service" | "status" | "start" | "stop" | "restart" | "reload" | "logs" | "ip"
         | "autostart" | "module" => HELP_SERVICE,
         _ => return None,
@@ -778,6 +799,8 @@ fn run(runtime: &Runtime, args: &[String]) -> Result<(), Code> {
         [command, action] if command == "share" && (action == "on" || action == "off") => {
             set_share(runtime, action == "on")
         }
+        [command, action] if command == "apps" && action == "status" => apps_status(runtime),
+        [command, action] if command == "apps" && action == "set" => apps_set(runtime),
         [group, action] if group == "ruleset" && action == "update" => {
             sb4a_core::ruleset::update_all(runtime)
         }
@@ -2504,6 +2527,48 @@ fn set_share(runtime: &Runtime, enabled: bool) -> Result<(), Code> {
     Ok(())
 }
 
+/// Per-app filter: the stored package list is resolved to UIDs by the
+/// supervisor at core start; saving here restarts a running core so the new
+/// TUN UID rules take effect immediately.
+fn apps_status(runtime: &Runtime) -> Result<(), Code> {
+    let settings = sb4a_core::apps::load(runtime);
+    println!("{}", serde_json::to_string(&settings).unwrap_or_default());
+    Ok(())
+}
+
+fn apps_set(runtime: &Runtime) -> Result<(), Code> {
+    let mut raw = String::new();
+    std::io::stdin()
+        .take((64 << 10) + 1)
+        .read_to_string(&mut raw)
+        .map_err(|_| error::APPS_INVALID)?;
+    let settings = sb4a_core::apps::parse(&raw)?;
+    let guard = runtime.lock()?;
+    let previous = sb4a_core::apps::load(runtime);
+    let status = runtime.status();
+    let was_running =
+        process::same_process(&status.supervisor) || process::same_process(&status.core);
+    if was_running {
+        Supervisor::stop(runtime)?;
+    }
+    sb4a_core::apps::save(runtime, &settings)?;
+    if was_running {
+        if let Err(code) = start_locked(runtime, guard) {
+            let _ = sb4a_core::apps::save(runtime, &previous);
+            if let Ok(guard) = runtime.lock() {
+                if let Err(restore) = start_locked(runtime, guard) {
+                    runtime.record_event("apps_restore_failed");
+                    return Err(restore);
+                }
+            }
+            return Err(code);
+        }
+    }
+    runtime.record_event("apps_updated");
+    println!("{}", serde_json::to_string(&settings).unwrap_or_default());
+    Ok(())
+}
+
 /// Boot runs from `service.sh`, so it returns as soon as the supervisor is
 /// spawned instead of waiting for the core to connect.
 fn boot(runtime: &Runtime) -> Result<(), Code> {
@@ -2844,8 +2909,8 @@ mod tests {
     #[test]
     fn help_lists_every_topic() {
         for topic in [
-            "config", "sub", "template", "node", "nodes", "delay", "ruleset", "share", "service",
-            "status", "reload",
+            "config", "sub", "template", "node", "nodes", "delay", "ruleset", "share", "apps",
+            "service", "status", "reload",
         ] {
             assert!(super::group_help(topic).is_some(), "{topic}");
         }

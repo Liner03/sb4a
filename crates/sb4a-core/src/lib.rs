@@ -4,6 +4,7 @@
 //! The Go `rootbox` binary stays the sing-box host; this crate owns everything
 //! around it (lifecycle, validation, atomic state, ruleset provisioning).
 
+pub mod apps;
 pub mod atomic;
 pub mod clash;
 pub mod dns;
