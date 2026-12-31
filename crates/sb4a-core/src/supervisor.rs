@@ -239,7 +239,11 @@ impl Supervisor {
         crate::apps::apply(&self.runtime, &mut config);
         let share = crate::share::load(&self.runtime);
         crate::share::install(&mut config, share.enabled);
-        let _routing = crate::share::RoutingGuard::start(Arc::clone(&self.runtime), share.enabled)?;
+        let _routing = crate::share::RoutingGuard::start(
+            Arc::clone(&self.runtime),
+            share.enabled,
+            crate::share::hijacks_dns(&config),
+        )?;
         let effective = generation.join("run/effective.json");
         crate::atomic::write_json(&effective, &config).map_err(|_| error::STATE_WRITE_FAILED)?;
         // The core writes its diagnostics here; without it a bad config only

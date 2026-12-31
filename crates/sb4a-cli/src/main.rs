@@ -2439,7 +2439,8 @@ fn refresh_share(runtime: &Runtime) -> Result<(), Code> {
     if runtime.status().phase != "connected" {
         return Err(error::SHARE_NOT_RUNNING);
     }
-    if let Err(code) = sb4a_core::share::routing_apply(runtime) {
+    let hijack_dns = sb4a_core::share::effective_hijacks_dns(runtime);
+    if let Err(code) = sb4a_core::share::routing_apply(runtime, hijack_dns) {
         // routing_apply removed the old rules before it failed. A running core
         // with sharing on and no TPROXY rules would silently send hotspot
         // clients direct; stop it so the UI shows sharing as not running.
