@@ -267,8 +267,9 @@ sb4a share off
 连接、Tailscale、分流、维护、关于：连接里是开机自启、热点共享和（共享开启且核心运行时）
 重新应用共享规则；Tailscale 里是状态与登录；分流里是应用分流（关闭 / 仅所选 / 排除所选分段，选择应用页按用户/系统 tab 列出应用，保存，
 对应 `sb4a apps`）；维护里是规则集和日志；关于是版本与许可证。设置里的「热点共享」开关用
-`sb4a share` 开启透明转发：连接手机热点的设备不需要设置代理，TCP / UDP 和公网 DNS
-自动进入当前配置的分流；局域网 DNS 和私网目标直连。开关在设置页停留时每 10 秒同步
+`sb4a share` 开启透明转发：连接手机热点的设备不需要设置代理，TCP / UDP 和 DNS
+按当前配置的规则解析与分流；私网目标直连（配置没有可供共享入站使用的 DNS 劫持规则时，
+局域网 DNS 也留给本地）。开关在设置页停留时每 10 秒同步
 一次 `share status`，外部用 CLI 改了状态也会自动更新；共享开启且核心在运行时会出现
 「重新应用共享规则」，对应 `sb4a share refresh`。热点内设备共享出口，公共热点不要
 开启。规则集页按当前配置引用列出每个规则集的来源、缓存状态和文件大小，可以一键重新
@@ -354,23 +355,37 @@ chip；右上角「清空」清空草稿选择。列表内部滚动，切换 tab
 `sb4a share on` 在**运行配置**里追加一个监听 `::`、端口 2080 的 `tproxy` 入站，
 并在 mangle 表建立 `SB4A_SHARE` 链：从热点、USB / Wi-Fi / 以太网等客户端接口进入的
 TCP、UDP 被 TPROXY 交给 sing-box。手机自己的上行接口（默认路由，含 per-network
-table）会在链首 RETURN，不会被劫持；私网、链路本地、组播和广播目标直接放行，
-局域网 DNS 直连，公网 53 端口进入 sing-box。IPv4 规则必须安装成功，IPv6 为
+table）会在链首 RETURN，不会被劫持；私网、链路本地、组播和广播目标直接放行。
+配置里有适用于共享入站的 `hijack-dns` 规则（或配置了 DNS 服务器、由 sb4a 为共享
+入站补一条）时，客户端 53 端口（含热点网关 DNS）在私网 RETURN 之前进入 sing-box，
+按配置自身的 `dns.rules` / `dns.final` 解析，与本机一致；否则网关等私网 DNS 留给
+本地 dnsmasq，公网 DNS 仍由链尾的兜底 TPROXY 进入共享入站。
+IPv4 规则必须安装成功，IPv6 为
 best-effort：设备缺 ip6tables 或 IPv6 TPROXY 时只共享 IPv4，核心仍然启动。同时
 安装 fwmark `0x53530000/0xffff0000`、pref 8500、table 21331 的 policy rule，并在
-INPUT 丢弃对 2080 的直接连接。关闭共享、核心退出或下一次启动时清理规则；快照和
+INPUT 丢弃对 2080 的直接连接。Android 打开 `tcp_fwmark_accept`，TPROXY 透明套接字
+生成的 SYN-ACK / 回包会继承 TPROXY mark；pref 8490 的 `iif lo` 例外规则按
+`local_network` 把它们送回热点客户端，避免被 8500 规则送进 lo。UDP 回包不继承
+TPROXY mark，会命中本地策略路由而不能回到热点客户端，因此按各客户端接口的地址
+前缀（如热点网段）安装 pref 8491 的 `iif lo to <网段> lookup <表>` 规则；pref
+8492 的 `iif lo fwmark ... lookup main` 作为通用兜底。共享入站在 `route.rules`
+最前面单独注入一条 `sniff` 规则，让热点流量也按 SNI / 域名和协议分流；配置没有
+适用于共享入站的 DNS 劫持规则时还会补一条入站限定的 `hijack-dns`。
+关闭共享、核心退出或下一次启动时清理
+规则；快照和
 配置列表不变，开着核心时会重启，核心停着时会启动。`sb4a share status` 返回
 `enabled`（偏好）、`running`（核心是否 connected）、端口和 `refresh` 能力标记。
 
-规则在核心启动时按当时的默认路由识别上行接口，所以建议先打开热点再开启共享；
-之后切换 Wi-Fi / 移动数据等上行后，用 `sb4a share refresh` 按新接口重装规则，
-不必重启核心。App 设置页在共享开启且核心运行时也会显示「重新应用共享规则」
+规则在核心启动时按当时的默认路由识别上行接口、按当时的接口地址生成回包网段规则，
+所以建议先打开热点再开启共享；之后切换 Wi-Fi / 移动数据等上行、或核心启动后才打开
+/ 重建热点（网段变化）后，用 `sb4a share refresh` 按当前接口重装规则，不必重启核心。App 设置页在共享开启且核心运行时也会显示「重新应用共享规则」
 （老模块不带 `refresh` 标记时不显示）。`share refresh` 在共享未开启时返回
 `share_disabled`，核心未运行时返回 `share_not_running`；如果新规则安装失败，
 会停止核心，避免共享看起来还开着、热点客户端却直连。
 
-客户端连上手机热点即可，**不需要设置任何代理**；公网 DNS、QUIC 和普通 TCP 都会
-进入当前配置的分流。热点内的设备共享手机的分流和出口，安全性由热点自身的 WPA2
+客户端连上手机热点即可，**不需要设置任何代理**；客户端 DNS 和 QUIC、普通 TCP
+都与手机本机走同一套 DNS 规则和分流（DNS 被劫持时，dnsmasq 才能回答的 DHCP
+局域网主机名不再解析）。热点内的设备共享手机的分流和出口，安全性由热点自身的 WPA2
 承担，不要在公共热点上开启。透明转发只覆盖 TCP / UDP，ICMP（ping）仍按系统转发。
 
 ## 规则集（geosite / geoip / asn）
@@ -718,7 +733,7 @@ bash scripts/test-integration.sh   # 端到端（假 core）
 - 配置模板：内置 TUN 模板，可用 `template import` 换成自己的 sing-box 配置
 - 配置备份：`config export --save` 写到 `Download/sb4a`，`config import --file` 恢复
 - 热点共享：在当前运行配置上追加 TPROXY 入站和防火墙 / policy routing，热点设备
-  无需设置代理，TCP / UDP（局域网 DNS 直连，公网 DNS 劫持）透明分流；IPv4 必须，
+  无需设置代理，TCP / UDP 和 DNS 按配置规则透明分流；IPv4 必须，
   IPv6 为 best-effort
 - 按 App 分流：关闭 / 仅所选 / 排除所选，设置存 `apps.json`；核心启动时解析为 UID
   并注入 TUN，由 sing-tun 生成内核 UID 路由规则
